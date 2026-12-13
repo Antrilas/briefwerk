@@ -2,6 +2,7 @@
 package server
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/version", s.version)
 	mux.HandleFunc("GET /api/sample", s.sample)
 	mux.HandleFunc("POST /api/render", s.render)
+	mux.HandleFunc("POST /api/preview", s.preview)
 	s.routesContacts(mux)
 	s.routesSenders(mux)
 	s.routesTemplates(mux)
@@ -99,23 +101,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-	if err != nil {
-		writeError(w, http.StatusRequestEntityTooLarge, err)
-		return
-	}
-	l, err := letter.Parse(body)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	l.Normalize(time.Now().In(s.Location))
-	if err := l.Validate(); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err)
-		return
-	}
-	if err := s.resolveImages(r, &l); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err)
+	l, ok := s.readLetter(w, r)
+	if !ok {
 		return
 	}
 
@@ -148,6 +135,75 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", disposition+`; filename="`+FileName(l)+`"`)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(pdf)
+}
+
+// readLetter liest, normalisiert und prüft den Brief aus dem Request.
+func (s *Server) readLetter(w http.ResponseWriter, r *http.Request) (letter.Letter, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, err)
+		return letter.Letter{}, false
+	}
+	l, err := letter.Parse(body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return l, false
+	}
+	l.Normalize(time.Now().In(s.Location))
+	if err := l.Validate(); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err)
+		return l, false
+	}
+	if err := s.resolveImages(r, &l); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err)
+		return l, false
+	}
+	return l, true
+}
+
+// preview liefert die Seiten als SVG: {"pages": ["<svg…", …], "warnings": […]}.
+func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
+	l, ok := s.readLetter(w, r)
+	if !ok {
+		return
+	}
+	start := time.Now()
+	pages, err := s.Renderer.Preview(r.Context(), l)
+	defer debug.FreeOSMemory()
+	if err != nil {
+		var te *render.Error
+		if errors.As(err, &te) {
+			writeError(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+		s.Log.Error("preview", "err", err)
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	svgs := make([]string, len(pages))
+	for i, p := range pages {
+		svgs[i] = string(p)
+	}
+	s.Log.Debug("preview", "pages", len(pages), "ms", time.Since(start).Milliseconds())
+	resp := map[string]any{"pages": svgs, "warnings": nonNilStrings(l.Warnings), "filename": FileName(l)}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	var out io.Writer = w
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Vary", "Accept-Encoding")
+		gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		defer gz.Close()
+		out = gz
+	}
+	json.NewEncoder(out).Encode(resp)
+}
+
+func nonNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9ÄÖÜäöüß._-]+`)

@@ -24,6 +24,7 @@
   let senders = $state([]);
   let templates = $state([]);
   let specs = $state([]);
+  let placeholderDocs = $state([]);
   const restored = loadDraft();
   let d = $state(restored ?? freshDraft());
   let ready = $state(false);
@@ -37,7 +38,7 @@
 
   onMount(async () => {
     try {
-      [senders, templates, { fields: specs }] = await Promise.all([
+      [senders, templates, { fields: specs, placeholders: placeholderDocs }] = await Promise.all([
         api.get("senders"), api.get("templates"), api.get("templates/fields"),
       ]);
       if (!templates.find((t) => t.id === d.templateId)) {
@@ -236,7 +237,7 @@
         {#if locked("body")}
           <textarea id="l-body" class="mono" rows="10" readonly value={d.fields.body}></textarea>
         {:else}
-          <MarkdownEditor id="l-body" label="Brieftext" bind:value={d.fields.body} />
+          <MarkdownEditor id="l-body" label="Brieftext" bind:value={d.fields.body} {vars} placeholders={placeholderDocs} />
         {/if}
       </div>
       <div class="grid g2">

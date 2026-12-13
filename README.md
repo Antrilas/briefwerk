@@ -6,14 +6,17 @@ Briefwerk setzt Geschäfts- und Privatbriefe nach **DIN 5008** (Form A und B) mi
 [Typst](https://typst.app). Brieftexte werden in **Markdown** geschrieben, das
 Ergebnis ist ein archivtaugliches **PDF/A**.
 
-> **Status:** Phase 3. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen
+> **Status:** Phase 4. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen
 > und Brief-Editor mit Live-Vorschau stehen; Archiv und Serienbrief folgen.
 
 ## Merkmale
 
 - **Brief-Editor mit Live-Vorschau:** Vorlage wählen, Empfänger aus dem Adressbuch
   suchen oder neu eingeben, Text in Markdown mit Formatierungsleiste (fett, kursiv,
-  Listen, Tabellen). Der Entwurf bleibt im Browser erhalten.
+  Listen, Tabellen). Der Editor (CodeMirror) hebt Markdown und Platzhalter hervor
+  und schlägt nach `{{` passende Platzhalter samt Wert vor. Die Vorschau zeigt die
+  Seiten direkt (ohne PDF-Betrachter) mit Seitenwechsel und Zoom. Der Entwurf
+  bleibt im Browser erhalten.
 - **Vorlagen** (z. B. Privat, Geschäftlich 1, 2, …)
   - je Baustein (Vermerk, Bezugszeichen, Betreff, Anrede, Text, Gruß, Anlagen, Verteiler):
     sichtbar, Pflicht, gesperrt, Standardwert und eigene Bezeichnung

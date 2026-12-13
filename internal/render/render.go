@@ -165,6 +165,42 @@ func (r *Renderer) Render(ctx context.Context, l letter.Letter, mode Mode) ([]by
 	return pdf, err
 }
 
+// Preview erzeugt die Seiten als SVG für die Vorschau im Browser. Das ist
+// schneller als ein PDF/A und braucht keinen PDF-Betrachter.
+func (r *Renderer) Preview(ctx context.Context, l letter.Letter) ([][]byte, error) {
+	var pages [][]byte
+	err := r.withWorkdir(ctx, l, ModeFlat, func(ctx context.Context, work string) error {
+		outDir := filepath.Join(work, "out")
+		if err := os.Mkdir(outDir, 0o700); err != nil {
+			return err
+		}
+		args := append([]string{"compile"}, r.worldArgs(work)...)
+		args = append(args,
+			"--format", "svg",
+			"--jobs", strconv.Itoa(r.opt.Jobs),
+			filepath.Join(work, "layout", "main.typ"), filepath.Join(outDir, "{p}.svg"),
+		)
+		if _, err := r.run(ctx, work, args...); err != nil {
+			return err
+		}
+		for i := 1; ; i++ {
+			data, err := os.ReadFile(filepath.Join(outDir, strconv.Itoa(i)+".svg"))
+			if errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			pages = append(pages, data)
+		}
+		if len(pages) == 0 {
+			return errors.New("Typst hat keine Seiten erzeugt")
+		}
+		return nil
+	})
+	return pages, err
+}
+
 // Probe ist ein Messpunkt aus dem Layout (in mm vom linken/oberen Blattrand).
 type Probe struct {
 	Name string  `json:"name"`

@@ -1,10 +1,80 @@
 <script>
-  // Textfeld mit Formatierungsleiste. Der Text bleibt Markdown; die Leiste
-  // setzt oder entfernt die Zeichen (**fett**, *kursiv*, ~~durchgestrichen~~,
-  // ## Überschrift, - Liste, 1. Liste). Rückgängig (Strg+Z) funktioniert.
-  let { value = $bindable(""), id, rows = 16, label = "Text" } = $props();
-  let ta;
+  // Markdown-Editor (CodeMirror) mit Formatierungsleiste. Der Text bleibt
+  // Markdown; die Leiste setzt oder entfernt die Zeichen (**fett**, *kursiv*,
+  // ~~durchgestrichen~~, ## Überschrift, - Liste, 1. Liste, Tabellen).
+  // Platzhalter werden eingefärbt und nach "{{" vorgeschlagen.
+  import { onMount, onDestroy } from "svelte";
+
+  let { value = $bindable(""), id, label = "Text", vars = {}, placeholders = [] } = $props();
+  let host = $state();
+  let ed = null; // { view, setDoc, refreshMarks }
   let active = $state({});
+  let phMenu = $state(false);
+
+  // Schnittstelle wie ein Textfeld, damit die Formatierlogik unverändert bleibt
+  const ta = {
+    get value() { return ed ? ed.view.state.doc.toString() : value; },
+    get selectionStart() { return ed ? ed.view.state.selection.main.from : 0; },
+    get selectionEnd() { return ed ? ed.view.state.selection.main.to : 0; },
+    setSelectionRange(a, b) { ed?.view.dispatch({ selection: { anchor: a, head: b }, scrollIntoView: true }); },
+    focus() { ed?.view.focus(); },
+  };
+
+  // Vorschläge für die Autovervollständigung: eingebaute Platzhalter und alle
+  // Werte von Empfänger/Absender (inkl. eigener Kontaktfelder)
+  const options = $derived.by(() => {
+    const out = new Map();
+    for (const p of placeholders) {
+      if (p.name.includes("<")) continue;
+      out.set(p.name, { name: p.name, info: p.label, detail: vars[p.name] ?? "" });
+    }
+    for (const [k, v] of Object.entries(vars)) {
+      if (!out.has(k)) out.set(k, { name: k, info: "", detail: v });
+    }
+    return [...out.values()];
+  });
+
+  onMount(async () => {
+    const { createEditor } = await import("../lib/cm.js");
+    ed = createEditor({
+      parent: host,
+      doc: value,
+      label,
+      placeholder: "Brieftext … (Markdown; Platzhalter mit {{)",
+      onChange: (doc) => (value = doc),
+      onSelection: updateActive,
+      onPaste,
+      keys: {
+        bold: () => toggleInline("bold"),
+        italic: () => toggleInline("italic"),
+        strike: () => toggleInline("strike"),
+        tab: (back) => tableTab(back),
+        enter: continueList,
+      },
+      getVars: () => vars,
+      getOptions: () => options,
+    });
+    ed.view.contentDOM.id = id;
+  });
+  onDestroy(() => ed?.view.destroy());
+
+  // Änderungen von außen (Vorlagenwechsel, neuer Brief) übernehmen
+  $effect(() => {
+    const v = value;
+    ed?.setDoc(v);
+  });
+  // Platzhalter neu einfärben, wenn sich Empfänger/Absender ändern
+  $effect(() => {
+    JSON.stringify(vars);
+    ed?.refreshMarks();
+  });
+
+  function insertPlaceholder(name) {
+    phMenu = false;
+    const s = ta.selectionStart, e = ta.selectionEnd;
+    const text = `{{${name}}}`;
+    replace(s, e, text, s + text.length, s + text.length);
+  }
 
   const inline = {
     bold: { mark: "**", title: "Fett (Strg+B)" },
@@ -14,14 +84,14 @@
 
   // --- Text ersetzen, ohne den Rückgängig-Verlauf zu verlieren ------------
   function replace(start, end, text, selStart, selEnd) {
-    ta.focus();
-    ta.setSelectionRange(start, end);
-    const ok = document.execCommand?.("insertText", false, text);
-    if (!ok) {
-      ta.setRangeText(text, start, end, "end");
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-    ta.setSelectionRange(selStart, selEnd);
+    if (!ed) return;
+    ed.view.dispatch({
+      changes: { from: start, to: end, insert: text },
+      selection: { anchor: selStart, head: selEnd },
+      scrollIntoView: true,
+      userEvent: "input",
+    });
+    ed.view.focus();
     updateActive();
   }
 
@@ -137,30 +207,22 @@
   }
 
   // --- Enter in Listen: nächsten Punkt beginnen, leerer Punkt beendet Liste --
-  function onkeydown(e) {
-    const mod = e.ctrlKey || e.metaKey;
-    if (mod && !e.shiftKey && e.key.toLowerCase() === "b") { e.preventDefault(); toggleInline("bold"); return; }
-    if (mod && !e.shiftKey && e.key.toLowerCase() === "i") { e.preventDefault(); toggleInline("italic"); return; }
-    if (mod && e.shiftKey && e.key.toLowerCase() === "x") { e.preventDefault(); toggleInline("strike"); return; }
-    if (e.key === "Tab" && !mod && !e.altKey) {
-      if (tableTab(e.shiftKey)) e.preventDefault();
-      return;
-    }
-    if (e.key === "Escape" && picker) { picker = false; return; }
-    if (e.key !== "Enter" || e.shiftKey || mod || ta.selectionStart !== ta.selectionEnd) return;
+  function continueList() {
     const v = ta.value, pos = ta.selectionStart;
+    if (pos !== ta.selectionEnd) return false;
     const ls = v.lastIndexOf("\n", pos - 1) + 1;
     const line = v.slice(ls, pos);
     const m = /^(\s*)([-*+]|(\d+)([.)]))\s+/.exec(line);
-    if (!m) return;
-    e.preventDefault();
+    if (!m) return false;
     if (line.trim() === m[0].trim()) {
-      // leerer Listenpunkt → Liste beenden
-      replace(ls, pos, "", ls, ls);
-      return;
+      // leerer Punkt: Liste beenden, Leerzeile lassen (sonst zählt der
+      // folgende Text in Markdown noch zum letzten Listenpunkt)
+      replace(ls, pos, "\n", ls + 1, ls + 1);
+      return true;
     }
     const next = m[3] ? `${m[1]}${+m[3] + 1}${m[4]} ` : `${m[1]}${m[2]} `;
     replace(pos, pos, "\n" + next, pos + 1 + next.length, pos + 1 + next.length);
+    return true;
   }
 
   // --- Tabellen ------------------------------------------------------------
@@ -219,12 +281,13 @@
     picker = !picker;
   }
 
-  function onpaste(e) {
+  function onPaste(e) {
     const text = e.clipboardData?.getData("text/plain") ?? "";
-    if (!looksLikeTSV(text)) return;
+    if (!looksLikeTSV(text)) return false;
     e.preventDefault();
     const t = tsvToTable(text);
     insertBlock(t, t.length, t.length);
+    return true;
   }
 
   // Zellgrenzen (Positionen der nicht maskierten "|") einer Zeile
@@ -289,7 +352,7 @@
 
   // --- Zustand der Knöpfe an der Cursorposition ------------------------------
   function updateActive() {
-    if (!ta) return;
+    if (!ed) return;
     const v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
     const ls = v.lastIndexOf("\n", s - 1) + 1;
     const le = v.indexOf("\n", s) < 0 ? v.length : v.indexOf("\n", s);
@@ -360,26 +423,26 @@
         </div>
       {/if}
     </div>
+    <span class="sep"></span>
+    <div class="tablewrap">
+      <button type="button" class="fmt ph" class:on={phMenu} title={"Platzhalter einfügen (oder {{ tippen)"} aria-label="Platzhalter einfügen" aria-expanded={phMenu} onmousedown={(e) => e.preventDefault()} onclick={() => (phMenu = !phMenu)}>{"{ }"}</button>
+      {#if phMenu}
+        <div class="picker card phlist" role="menu" aria-label="Platzhalter">
+          {#each options as o}
+            <button type="button" role="menuitem" class="phitem" onmousedown={(e) => e.preventDefault()} onclick={() => insertPlaceholder(o.name)}>
+              <code>{`{{${o.name}}}`}</code>
+              <span class="muted small">{o.detail || o.info}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
     <span class="hint" title="Markdown-Text. Seitenumbruch: <pagebreak> in eine eigene Zeile schreiben.">
       {active.table ? "Tab: nächste Zelle" : "Markdown"}
     </span>
   </div>
-  <textarea
-    bind:this={ta}
-    bind:value
-    {id}
-    {rows}
-    aria-label={label}
-    spellcheck="true"
-    lang="de"
-    {onkeydown}
-    {onpaste}
-    onblur={() => (picker = false)}
-    onkeyup={updateActive}
-    onclick={updateActive}
-    onselect={updateActive}
-    oninput={updateActive}
-  ></textarea>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="cm" bind:this={host} onfocusout={() => ((picker = false), (phMenu = false))}></div>
 </div>
 
 <style>
@@ -407,7 +470,12 @@
   .pinfo { margin-top: .4rem; white-space: nowrap; }
   .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .hint { margin-left: auto; font-size: .75rem; color: var(--muted); padding-right: 4px; }
-  textarea { display: block; border: 0; border-radius: 0; outline: none; font-family: ui-monospace, "Cascadia Code", Menlo, monospace; font-size: 13px; padding: .6rem .7rem; }
-  textarea:focus { outline: none; }
+  .cm { min-height: 330px; }
+  .ph { font-family: ui-monospace, Menlo, monospace; font-size: 13px; width: 38px; }
+  .phlist { width: 380px; max-height: 340px; overflow: auto; padding: .3rem; display: flex; flex-direction: column; }
+  .phitem { display: flex; justify-content: space-between; gap: .75rem; border: 0; background: none; padding: .3rem .4rem; text-align: left; white-space: nowrap; }
+  .phitem:hover { background: var(--soft); }
+  .phitem code { font-size: .8rem; }
+  .phitem span { overflow: hidden; text-overflow: ellipsis; }
   @container (max-width: 380px) { .hint { display: none; } }
 </style>

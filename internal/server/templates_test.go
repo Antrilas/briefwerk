@@ -127,3 +127,26 @@ func post(t *testing.T, ts *httptest.Server, path string, body any) *http.Respon
 	t.Cleanup(func() { res.Body.Close() })
 	return res
 }
+
+func TestPreviewSVG(t *testing.T) {
+	if !hasTypst() {
+		t.Skip("typst fehlt")
+	}
+	ts := newTestServer(t)
+	l := letter.Sample()
+	l.Body += "\n\n<pagebreak>\n\nZweite Seite."
+	res := post(t, ts, "/api/preview", l) // Go-Client entpackt gzip selbst
+	var out struct {
+		Pages    []string `json:"pages"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil || res.StatusCode != 200 {
+		t.Fatalf("preview: %d %v", res.StatusCode, err)
+	}
+	if len(out.Pages) != 2 || !strings.HasPrefix(out.Pages[0], "<svg") || out.Warnings == nil {
+		t.Fatalf("%d Seiten, Hinweise %v", len(out.Pages), out.Warnings)
+	}
+	if strings.Contains(strings.Join(out.Pages, ""), "<script") {
+		t.Fatal("SVG enthält Skript")
+	}
+}
