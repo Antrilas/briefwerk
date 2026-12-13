@@ -145,7 +145,7 @@
 
 <style>
   .preview { display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--soft); }
-  .pbar { display: flex; gap: .5rem; align-items: center; padding: .6rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); min-height: 52px; }
+  .pbar { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; row-gap: .4rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); min-height: 52px; }
   .pbar :global(select) { width: auto; }
   .vbar { display: flex; gap: .3rem; align-items: center; padding: .3rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); font-size: .85rem; }
   .vbar select { width: auto; padding: .2rem .4rem; font-size: .85rem; }

@@ -6,8 +6,8 @@ Briefwerk setzt Geschäfts- und Privatbriefe nach **DIN 5008** (Form A und B) mi
 [Typst](https://typst.app). Brieftexte werden in **Markdown** geschrieben, das
 Ergebnis ist ein archivtaugliches **PDF/A**.
 
-> **Status:** Phase 5. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen,
-> Brief-Editor mit Live-Vorschau und Archiv stehen; der Serienbrief folgt.
+> **Status:** Phase 6. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen,
+> Brief-Editor mit Live-Vorschau, Archiv und Serienbrief stehen.
 
 ## Merkmale
 
@@ -49,6 +49,12 @@ Ergebnis ist ein archivtaugliches **PDF/A**.
   - **Mit Quelldaten (Archiv):** PDF/A-3u mit eingebettetem JSON; der Brief lässt
     sich daraus später wiederherstellen („Brief aus PDF öffnen“ im Archiv).
   - **Beide:** ein ZIP mit `…-versand.pdf` und `…-archiv.pdf`.
+- **Serienbrief:** ein Brief an viele Empfänger aus dem Adressbuch (Suche, Tags,
+  „alle Treffer“, bis 500). Platzhalter wie `{{empfaenger.anrede}}` werden je
+  Empfänger ersetzt; die Vorschau lässt sich auf jeden Empfänger umschalten.
+  Ergebnis: ein PDF zum Drucken mit allen Briefen, ein ZIP mit einem PDF je
+  Empfänger oder beides. Jeder Brief wird einzeln archiviert und ist im Archiv
+  als Serie erkennbar. Fehlt bei einem Empfänger etwas, wird nichts erzeugt.
 - **Archiv:** Jeder erzeugte Brief wird mit seinen PDFs, den Briefdaten,
   SHA-256-Prüfsummen und der Typst-Version abgelegt. Einträge sind unveränderlich
   (die Datenbank verhindert Änderungen); suchen, ansehen, herunterladen, löschen

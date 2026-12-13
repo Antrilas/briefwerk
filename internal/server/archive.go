@@ -26,6 +26,7 @@ func (s *Server) routesArchive(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/archive/{id}", s.deleteArchive)
 	mux.HandleFunc("GET /api/archive/{id}/files/{fid}", s.archiveFile)
 	mux.HandleFunc("POST /api/source", s.extractSource)
+	mux.HandleFunc("POST /api/series", s.createSeries)
 }
 
 // letterRequest: Brief erzeugen und archivieren.
@@ -47,16 +48,9 @@ func (s *Server) createLetter(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	var modes []render.Mode
-	switch req.Mode {
-	case "", "flat":
-		modes = []render.Mode{render.ModeFlat}
-	case "source":
-		modes = []render.Mode{render.ModeSource}
-	case "both":
-		modes = []render.Mode{render.ModeFlat, render.ModeSource}
-	default:
-		writeError(w, http.StatusBadRequest, fmt.Errorf("unbekannter Ausgabe-Modus %q (erlaubt: flat, source, both)", req.Mode))
+	modes, err := parseModes(req.Mode)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	l, ok := s.prepareLetter(w, r, req.Letter)
@@ -69,43 +63,20 @@ func (s *Server) createLetter(w http.ResponseWriter, r *http.Request) {
 
 	defer debug.FreeOSMemory()
 	base := strings.TrimSuffix(FileName(l), ".pdf")
-	var files []store.ArchiveFile
-	for _, m := range modes {
-		pdf, err := s.Renderer.Render(r.Context(), l, m)
-		if err != nil {
-			s.renderFailed(w, err)
-			return
-		}
-		name := base + ".pdf"
-		if len(modes) > 1 {
-			name = base + modeSuffix[m] + ".pdf"
-		}
-		files = append(files, store.NewArchiveFile(string(m), m.PDFA(), name, pdf))
+	files, err := s.renderModes(r, l, modes, base)
+	if err != nil {
+		s.renderFailed(w, err)
+		return
 	}
-
-	snapshot, _ := json.Marshal(l)
 	typst, _ := s.Renderer.TypstVersion(r.Context())
-	e := store.ArchiveEntry{
-		SeriesID:         req.SeriesID,
-		LetterDate:       l.Date,
-		Subject:          l.Subject,
-		Recipient:        strings.Join(l.Recipient.Lines, "\n"),
-		ContactID:        req.ContactID,
-		TemplateID:       l.TemplateID,
-		SenderName:       l.Sender.Name,
-		TypstVersion:     typst,
-		AppVersion:       s.Version,
-		LogoImageID:      l.Sender.LogoImage,
-		SignatureImageID: l.Signature.ImageID,
-		Letter:           snapshot,
-		Draft:            l.Draft,
-		Files:            files,
-	}
+	templateName := ""
 	if l.TemplateID != nil {
 		if t, err := s.Store.Template(r.Context(), *l.TemplateID); err == nil {
-			e.TemplateName = t.Name
+			templateName = t.Name
 		}
 	}
+	e := s.archiveEntry(r, l, files, req.ContactID, typst, templateName)
+	e.SeriesID = req.SeriesID
 	if err := s.Store.AddArchive(r.Context(), &e); err != nil {
 		s.fail(w, err)
 		return
@@ -142,6 +113,56 @@ func (s *Server) createLetter(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", "application/zip")
 	h.Set("Content-Disposition", `attachment; filename="`+base+`.zip"`)
 	w.Write(buf.Bytes())
+}
+
+func parseModes(mode string) ([]render.Mode, error) {
+	switch mode {
+	case "", "flat":
+		return []render.Mode{render.ModeFlat}, nil
+	case "source":
+		return []render.Mode{render.ModeSource}, nil
+	case "both":
+		return []render.Mode{render.ModeFlat, render.ModeSource}, nil
+	}
+	return nil, fmt.Errorf("unbekannter Ausgabe-Modus %q (erlaubt: flat, source, both)", mode)
+}
+
+// renderModes erzeugt die PDFs eines Briefes; bei mehreren Modi bekommen die
+// Dateinamen die Zusätze -versand und -archiv.
+func (s *Server) renderModes(r *http.Request, l letter.Letter, modes []render.Mode, base string) ([]store.ArchiveFile, error) {
+	var files []store.ArchiveFile
+	for _, m := range modes {
+		pdf, err := s.Renderer.Render(r.Context(), l, m)
+		if err != nil {
+			return nil, err
+		}
+		name := base + ".pdf"
+		if len(modes) > 1 {
+			name = base + modeSuffix[m] + ".pdf"
+		}
+		files = append(files, store.NewArchiveFile(string(m), m.PDFA(), name, pdf))
+	}
+	return files, nil
+}
+
+func (s *Server) archiveEntry(r *http.Request, l letter.Letter, files []store.ArchiveFile, contactID *int64, typst, templateName string) store.ArchiveEntry {
+	snapshot, _ := json.Marshal(l)
+	return store.ArchiveEntry{
+		LetterDate:       l.Date,
+		Subject:          l.Subject,
+		Recipient:        strings.Join(l.Recipient.Lines, "\n"),
+		ContactID:        contactID,
+		TemplateID:       l.TemplateID,
+		TemplateName:     templateName,
+		SenderName:       l.Sender.Name,
+		TypstVersion:     typst,
+		AppVersion:       s.Version,
+		LogoImageID:      l.Sender.LogoImage,
+		SignatureImageID: l.Signature.ImageID,
+		Letter:           snapshot,
+		Draft:            l.Draft,
+		Files:            files,
+	}
 }
 
 // prepareLetter liest, normalisiert und prüft Briefdaten.

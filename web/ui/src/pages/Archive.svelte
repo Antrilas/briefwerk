@@ -13,11 +13,13 @@
   let detail = $state(null);
   // Filter auf einen Kontakt: #/archiv/kontakt/<id>
   const contactFilter = Number(location.hash.match(/kontakt\/(\d+)/)?.[1]) || 0;
+  let seriesFilter = $state("");
 
   async function load(more = false) {
     try {
       const p = new URLSearchParams({ q, limit: PAGE, offset: more ? entries.length : 0 });
       if (contactFilter) p.set("contact", contactFilter);
+      if (seriesFilter) p.set("series", seriesFilter);
       const res = await api.get("archive?" + p);
       entries = more ? [...entries, ...res.entries] : res.entries;
       total = res.total;
@@ -38,8 +40,16 @@
     }
   }
 
+  function showSeries(id) {
+    seriesFilter = id;
+    detail = null;
+    loading = true;
+    load();
+  }
+
   function reuse() {
-    if (!confirm("Diesen Brief als neuen Entwurf öffnen? Der aktuelle Entwurf im Editor wird ersetzt.")) return;
+    const what = detail.series_id && detail.draft?.series ? "Diesen Serienbrief (mit allen Empfängern)" : "Diesen Brief";
+    if (!confirm(`${what} als neuen Entwurf öffnen? Der aktuelle Entwurf im Editor wird ersetzt.`)) return;
     openAsDraft(detail.draft, detail.letter);
   }
 
@@ -86,6 +96,9 @@
   {#if contactFilter}
     <p class="small">Nur Briefe an einen Kontakt. <a href="#/archiv">Alle anzeigen</a></p>
   {/if}
+  {#if seriesFilter}
+    <p class="small">Nur Briefe einer Serie. <button class="link" onclick={() => showSeries("")}>Alle anzeigen</button></p>
+  {/if}
 
   {#if !loading && entries.length === 0}
     <div class="empty card">
@@ -99,7 +112,7 @@
           <tr onclick={() => open(e)}>
             <td class="nowrap">{when(e.created_at)}</td>
             <td>{firstLines(e.recipient)}</td>
-            <td><strong>{e.subject}</strong></td>
+            <td><strong>{e.subject}</strong>{#if e.series_id}<span class="tag series" title="Teil eines Serienbriefs">Serie</span>{/if}</td>
             <td class="muted">{e.template_name || "–"}</td>
             <td class="nowrap">{#each e.files as f}<span class="tag">{modeLabel[f.mode]}</span>{/each}</td>
           </tr>
@@ -127,6 +140,10 @@
         <div>{detail.letter_date} · {when(detail.created_at)}</div>
         <div class="lbl mt">Vorlage · Absender</div>
         <div>{detail.template_name || "–"} · {detail.sender_name}</div>
+        {#if detail.series_id}
+          <div class="lbl mt">Serienbrief</div>
+          <div><button class="link" onclick={() => showSeries(detail.series_id)}>Alle Briefe dieser Serie anzeigen</button></div>
+        {/if}
       </div>
     </div>
 
@@ -162,6 +179,7 @@
 <style>
   .search { max-width: 420px; }
   .nowrap { white-space: nowrap; }
+  .tag.series { margin-left: .5rem; font-weight: normal; }
   .foot { display: flex; gap: 1rem; align-items: center; margin-top: .6rem; }
   .lbl { font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
   .mt { margin-top: .6rem; }

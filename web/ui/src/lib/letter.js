@@ -49,6 +49,9 @@ export function freshDraft() {
     templateId: null,
     senderId: null,
     recipient: null, // { contact, fromBook }
+    series: false, // Serienbrief: Empfänger in seriesContacts
+    seriesContacts: [],
+    seriesOutput: "print", // print | files | both
     fields: Object.fromEntries(FIELD_KEYS.map((k) => [k, ""])),
     custom: {},
     date: today(),
@@ -170,6 +173,10 @@ function infoItems(d, tpl, sender) {
     ...contact,
   ].filter((i) => i.value?.trim());
 }
+
+/** Empfänger eines Serienbriefs für /api/series. */
+export const seriesRecipients = (contacts) =>
+  contacts.map((c) => ({ contact_id: c.id, lines: c.address_lines, vars: c.placeholders ?? {} }));
 
 /** Platzhalterwerte aus Empfänger und Absender. */
 export function letterVars(sender, recipientView) {

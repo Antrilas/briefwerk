@@ -80,6 +80,34 @@ export async function createLetter(letter, draft, mode, contactId = null) {
   };
 }
 
+/**
+ * Serienbrief: letter ist der gemeinsame Brief, recipients die Empfänger
+ * ({contact_id, lines, vars}). output: print | files | both.
+ */
+export async function createSeries(letter, recipients, draft, mode, output) {
+  const res = await fetch("api/series", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ letter, recipients, draft, mode, output }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(data.error);
+  }
+  const m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+  let warnings = [];
+  try {
+    warnings = JSON.parse(decodeURIComponent(res.headers.get("X-Briefwerk-Warnings") || "[]"));
+  } catch {}
+  return {
+    blob: await res.blob(),
+    filename: m ? m[1] : "serienbrief.zip",
+    warnings,
+    count: Number(res.headers.get("X-Briefwerk-Count")) || 0,
+    seriesId: res.headers.get("X-Briefwerk-Series-Id"),
+  };
+}
+
 export function download(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

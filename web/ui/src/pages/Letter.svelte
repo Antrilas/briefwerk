@@ -1,11 +1,12 @@
 <script>
   import { onMount } from "svelte";
-  import { api, createLetter, download, debounce } from "../lib/api.js";
+  import { api, createLetter, createSeries, download, debounce } from "../lib/api.js";
   import { toast, toastError } from "../lib/toast.svelte.js";
   import {
     DRAFT_KEY, freshDraft, migrateDraft, applyTemplate, buildLetter, missingFields, fieldLabel,
-    letterVars, expand, hasPlaceholder,
+    letterVars, expand, hasPlaceholder, seriesRecipients,
   } from "../lib/letter.js";
+  import SeriesPicker from "../components/SeriesPicker.svelte";
   import RecipientPicker from "../components/RecipientPicker.svelte";
   import Modal from "../components/Modal.svelte";
   import MarkdownEditor from "../components/MarkdownEditor.svelte";
@@ -29,6 +30,7 @@
   let downloading = $state(false);
   let offerSave = $state(null); // { contact, dups }
   let manualPreview = $state(null);
+  let previewIdx = $state(0); // Serienbrief: Vorschau für diesen Empfänger
 
   const tpl = $derived(templates.find((t) => t.id === d.templateId) ?? null);
   const sender = $derived(senders.find((s) => s.id === d.senderId));
@@ -45,6 +47,11 @@
       }
       if (!senders.find((s) => s.id === d.senderId)) {
         d.senderId = (senders.find((s) => s.is_default) ?? senders[0])?.id ?? null;
+      }
+      // Serienbrief: Kontakte neu laden (Änderungen im Adressbuch, gelöschte fallen weg)
+      if (d.seriesContacts?.length) {
+        const fresh = await Promise.all(d.seriesContacts.map((c) => api.get(`contacts/${c.id}`).catch(() => null)));
+        d.seriesContacts = fresh.filter(Boolean);
       }
       // Empfänger aus älteren Entwürfen: Platzhalterwerte nachladen
       const r = d.recipient;
@@ -75,10 +82,11 @@
     else manualPreview = null;
   });
 
-  const recipientView = $derived(d.recipient?.fromBook ? d.recipient.contact : manualPreview);
+  const seriesView = $derived(d.series ? (d.seriesContacts[Math.min(previewIdx, d.seriesContacts.length - 1)] ?? null) : null);
+  const recipientView = $derived(d.series ? seriesView : d.recipient?.fromBook ? d.recipient.contact : manualPreview);
   const vars = $derived(letterVars(sender, recipientView));
   const missing = $derived(
-    ready ? missingFields(d, tpl, specs, { sender, recipient: d.recipient }) : ["…"],
+    ready ? missingFields(d, tpl, specs, { sender, recipient: d.series ? d.seriesContacts.length > 0 : d.recipient }) : ["…"],
   );
   // Für die Vorschau reichen Absender, Empfänger und Betreff
   const previewMissing = $derived(missing.filter((m) => ["Absender", "Empfänger", fieldLabel(tpl, spec.subject ?? { label: "Betreff" })].includes(m)));
@@ -104,7 +112,25 @@
   const label = (key) => (spec[key] ? fieldLabel(tpl, spec[key]) : key) + (tpl?.fields?.[key]?.required ? " *" : "");
   const resolved = (text) => (hasPlaceholder(text) ? expand(text, vars) : null);
 
+  async function doSeries() {
+    const n = d.seriesContacts.length;
+    if (!confirm(`Serienbrief an ${n} Empfänger erzeugen? Jeder Brief wird einzeln im Archiv abgelegt.`)) return;
+    downloading = true;
+    try {
+      const contacts = $state.snapshot(d.seriesContacts);
+      const { blob, filename, warnings, count } = await createSeries(letter, seriesRecipients(contacts), $state.snapshot(d), d.mode, d.seriesOutput);
+      download(blob, filename);
+      toast(`Serienbrief mit ${count} Briefen erzeugt und im Archiv abgelegt` + (warnings.length ? "\n" + warnings.slice(0, 5).join("\n") + (warnings.length > 5 ? `\n… und ${warnings.length - 5} weitere Hinweise` : "") : ""));
+      Promise.all(contacts.map((c) => api.post(`contacts/${c.id}/used`))).catch(() => {});
+    } catch (e) {
+      toastError(e);
+    } finally {
+      downloading = false;
+    }
+  }
+
   async function doDownload() {
+    if (d.series) return doSeries();
     downloading = true;
     try {
       const r = d.recipient;
@@ -204,8 +230,28 @@
       <p class="warn">Noch kein Absender angelegt. <a href="#/absender">Absender anlegen</a></p>
     {/if}
 
-    <h3>Empfänger</h3>
-    <RecipientPicker bind:recipient={d.recipient} onchange={onRecipientChange} />
+    <div class="rhead">
+      <h3>Empfänger</h3>
+      <div class="seg" role="radiogroup" aria-label="Art des Briefes">
+        <button role="radio" aria-checked={!d.series} class:on={!d.series} onclick={() => (d.series = false)}>Einzelbrief</button>
+        <button role="radio" aria-checked={d.series} class:on={d.series} onclick={() => (d.series = true)}>Serienbrief</button>
+      </div>
+    </div>
+    {#if d.series}
+      <SeriesPicker bind:selected={d.seriesContacts} />
+      {#if d.seriesContacts.length > 1}
+        <div class="pv small">
+          <span class="muted">Vorschau für</span>
+          <button class="link" aria-label="Voriger Empfänger" disabled={previewIdx === 0} onclick={() => previewIdx--}>‹</button>
+          <select bind:value={previewIdx} aria-label="Vorschau für Empfänger">
+            {#each d.seriesContacts as c, i (c.id)}<option value={i}>{i + 1}. {c.display_name}</option>{/each}
+          </select>
+          <button class="link" aria-label="Nächster Empfänger" disabled={previewIdx >= d.seriesContacts.length - 1} onclick={() => previewIdx++}>›</button>
+        </div>
+      {/if}
+    {:else}
+      <RecipientPicker bind:recipient={d.recipient} onchange={onRecipientChange} />
+    {/if}
     {@render field("notes", "l-notes", { multi: true, cls: "mt" })}
 
     {#if ["your_ref", "your_date", "our_ref", "our_date"].some(shown) || tpl?.custom_fields?.length}
@@ -263,7 +309,14 @@
         <option value="source">Mit Quelldaten (Archiv)</option>
         <option value="both">Beide (ZIP)</option>
       </select>
-      <button class="primary" disabled={missing.length > 0 || downloading} title={missing.length ? "Es fehlt: " + missing.join(", ") : ""} onclick={doDownload}>{d.mode === "both" ? "ZIP herunterladen" : "PDF herunterladen"}</button>
+      {#if d.series}
+        <select bind:value={d.seriesOutput} aria-label="Ausgabe des Serienbriefs" title="Was heruntergeladen wird; archiviert wird immer jeder Brief einzeln">
+          <option value="print">Ein PDF zum Drucken</option>
+          <option value="files">ZIP: ein PDF je Empfänger</option>
+          <option value="both">ZIP: Druck-PDF + Einzel-PDFs</option>
+        </select>
+      {/if}
+      <button class="primary" disabled={missing.length > 0 || downloading} title={missing.length ? "Es fehlt: " + missing.join(", ") : ""} onclick={doDownload}>{d.series ? `Serienbrief erzeugen (${d.seriesContacts.length})` : d.mode === "both" ? "ZIP herunterladen" : "PDF herunterladen"}</button>
     {/snippet}
   </PdfPreview>
 </div>
@@ -297,6 +350,13 @@
   .mt { margin-top: .6rem; }
   .form :global(.subject) { font-weight: 600; }
   .row { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+  .rhead { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; margin-top: .6rem; }
+  .seg button { border: 0; border-radius: 0; padding: .2rem .75rem; font-size: .85rem; background: transparent; }
+  .seg button.on { background: var(--accent); color: var(--accent-fg); }
+  .pv { display: flex; align-items: center; gap: .4rem; margin-top: .5rem; }
+  .pv select { width: auto; flex: 1; padding: .2rem .4rem; }
+  .pv .link { font-size: 1.1rem; padding: 0 .3rem; }
   .tiles { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-bottom: .25rem; }
   .tile { border-radius: 99px; padding: .3rem .85rem; }
   .tile.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
