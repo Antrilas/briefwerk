@@ -191,7 +191,12 @@
   set par(leading: 0pt, spacing: line-height, justify: false)
   set list(spacing: 0pt, body-indent: 0.6em)
   set enum(spacing: 0pt, body-indent: 0.6em)
-  set table(stroke: 0.4pt + luma(60%), inset: (x: 1.5mm, y: 0.8mm))
+  set table(
+    stroke: 0.4pt + luma(60%),
+    inset: (x: 1.5mm, y: 0.8mm),
+    fill: (_, y) => if y == 0 { luma(93%) },
+  )
+  show table.cell.where(y: 0): set text(weight: "semibold")
   show heading: it => block(above: line-height, below: 0pt, sticky: true,
     text(size: font-size, weight: "semibold", it.body))
   show strong: set text(weight: "semibold")
