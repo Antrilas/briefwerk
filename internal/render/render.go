@@ -204,6 +204,19 @@ func (r *Renderer) withWorkdir(ctx context.Context, l letter.Letter, mode Mode, 
 	if err := extract(assets.FS, path.Join("layouts", defaultLayout), filepath.Join(work, "layout")); err != nil {
 		return err
 	}
+	for name, data := range l.Files {
+		clean := filepath.Clean(filepath.FromSlash(name))
+		if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") || strings.HasPrefix(clean, "layout") {
+			return fmt.Errorf("unzulässiger Dateiname %q", name)
+		}
+		target := filepath.Join(work, clean)
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, data, 0o600); err != nil {
+			return err
+		}
+	}
 	l.Output = letter.Output{Flat: mode == ModeFlat, AttachSource: mode == ModeSource}
 	data, err := json.Marshal(l)
 	if err != nil {

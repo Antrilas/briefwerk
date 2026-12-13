@@ -31,6 +31,9 @@ type Letter struct {
 	Copies     []string   `json:"copies"`
 	// Output wird vom Renderer gesetzt, nicht vom Aufrufer.
 	Output Output `json:"output"`
+	// Files sind zusätzliche Dateien im Render-Verzeichnis (Logo, Unterschrift),
+	// Schlüssel relativ zur Wurzel, z. B. "assets/logo.png". Vom Server gesetzt.
+	Files map[string][]byte `json:"-"`
 }
 
 type Layout struct {
@@ -44,6 +47,10 @@ type Sender struct {
 	Tagline    string     `json:"tagline"`
 	ReturnLine string     `json:"return-line"`
 	Footer     [][]string `json:"footer"`
+	// LogoImage verweist auf ein gespeichertes Bild; Logo ist der Pfad für
+	// Typst und wird vom Server gesetzt.
+	LogoImage *int64 `json:"logo-image,omitempty"`
+	Logo      string `json:"logo,omitempty"`
 }
 
 type Recipient struct {
@@ -60,6 +67,9 @@ type Signature struct {
 	Company string `json:"company"`
 	Name    string `json:"name"`
 	Title   string `json:"title"`
+	// ImageID verweist auf ein gespeichertes Bild; Image ist der Pfad für Typst.
+	ImageID *int64 `json:"image-id,omitempty"`
+	Image   string `json:"image,omitempty"`
 }
 
 type Output struct {

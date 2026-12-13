@@ -2,3 +2,5 @@
 /briefwerk
 *.pdf
 .DS_Store
+node_modules/
+/web/static/app/

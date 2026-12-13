@@ -1,5 +1,13 @@
 # syntax=docker/dockerfile:1
 
+# --- Weboberfläche (Svelte) -------------------------------------------------
+FROM --platform=$BUILDPLATFORM node:26-alpine AS ui
+WORKDIR /src/web/ui
+COPY web/ui/package.json web/ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ui/ ./
+RUN npm run build
+
 # --- Go-Programm (statisch, ohne CGO) -------------------------------------
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS TARGETARCH
@@ -8,6 +16,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
+COPY --from=ui /src/web/static/app ./web/static/app
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/briefwerk ./cmd/briefwerk \
  && mkdir -p /out/data

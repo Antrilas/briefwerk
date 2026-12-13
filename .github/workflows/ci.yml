@@ -25,6 +25,18 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/ui/package-lock.json
+
+      - name: Weboberfläche bauen
+        working-directory: web/ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
       - name: Typst installieren (Version aus dem Dockerfile)
         run: |
           set -eu
@@ -122,6 +134,11 @@ jobs:
           curl -fsS -X POST -H 'Content-Type: application/json' --data @sample.json \
             'http://127.0.0.1:8080/api/render?mode=flat' -o smoke.pdf
           head -c 5 smoke.pdf | grep -q '%PDF-'
+          # Weboberfläche ist eingebettet und Adressbuch-API antwortet
+          curl -fsS http://127.0.0.1:8080/ | grep -q 'assets/index-'
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            --data '{"last_name":"Test","street":"Weg 1","postcode":"12345","city":"Ort"}' \
+            http://127.0.0.1:8080/api/contacts | grep -q '"address_lines"'
           sleep 15
           echo "### Briefwerk: RAM im Leerlauf" >> "$GITHUB_STEP_SUMMARY"
           docker stats --no-stream --format 'Leerlauf nach einem Render-Vorgang: **{{.MemUsage}}**' bw | tee -a "$GITHUB_STEP_SUMMARY"

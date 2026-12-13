@@ -6,10 +6,22 @@ Briefwerk setzt Geschäfts- und Privatbriefe nach **DIN 5008** (Form A und B) mi
 [Typst](https://typst.app). Brieftexte werden in **Markdown** geschrieben, das
 Ergebnis ist ein archivtaugliches **PDF/A**.
 
-> **Status:** Phase 1 (Grundgerüst). Layout, PDF-Erzeugung, Docker-Image und CI
-> stehen; Adressbuch, Vorlagen, Editor, Archiv und Serienbrief folgen.
+> **Status:** Phase 2. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch und
+> Brief-Editor mit Live-Vorschau stehen; Vorlagen, Archiv und Serienbrief folgen.
 
 ## Merkmale
+
+- **Brief-Editor mit Live-Vorschau:** Absender wählen, Empfänger aus dem Adressbuch
+  suchen oder neu eingeben, Text in Markdown. Der Entwurf bleibt im Browser erhalten.
+- **Absenderprofile:** mehrere Profile (z. B. privat, Firma) mit Briefkopf, Logo,
+  Rücksendeangabe, Kontaktdaten für den Infoblock, Fußzeile und Unterschrift (auch als Bild).
+- **Adressbuch**
+  - Anschrift und Anrede werden nach DIN 5008 gebildet („Frau Dr. Anna Beispiel“,
+    „Sehr geehrte Frau Dr. Beispiel,“, Auslandsanschrift mit Land in Großbuchstaben)
+  - Suche tolerant gegenüber Umlauten (ü/ue), sortiert nach Häufigkeit der Verwendung
+  - neue Empfänger werden nach dem Erzeugen des PDFs zur Übernahme angeboten
+  - Dubletten-Erkennung (auch bei „Str.“/„Straße“ oder „Müller“/„Mueller“)
+  - Tags, eigene Felder (z. B. Kundennummer), Import und Export als vCard und CSV
 
 - **DIN 5008 Form A und B:** Anschriftfeld mit Zusatz- und Vermerkzone,
   Informationsblock, Falz- und Lochmarken, Seitenzählung „Seite x von y“.
@@ -21,7 +33,7 @@ Ergebnis ist ein archivtaugliches **PDF/A**.
     gut zum Verschicken per E-Mail.
   - **Mit Quelldaten (Archiv):** PDF/A-3u mit eingebettetem JSON; der Brief lässt
     sich daraus später wiederherstellen.
-- **Wenig RAM:** etwa 15 MB im Leerlauf. Typst läuft nur während des Renderns
+- **Wenig RAM:** unter 10 MB im Leerlauf (gemessen im Container). Typst läuft nur während des Renderns
   als kurzer Prozess.
 - **Offline:** Schriften (Source Sans 3) und Typst-Pakete sind im Image enthalten.
 
@@ -62,7 +74,9 @@ Alles Veränderliche liegt im Volume `/data`:
 | `briefwerk.db` | SQLite-Datenbank |
 | `.cache/` | entpackte Schriften und Arbeitsordner; kann gelöscht werden |
 
-Für ein Backup genügt eine Kopie von `data/`.
+Die Datenbank enthält Adressbuch, Absenderprofile samt Logos und Unterschriften.
+Für ein Backup genügt eine Kopie von `data/`. Das Adressbuch lässt sich zusätzlich
+jederzeit als vCard oder CSV exportieren.
 
 ### Image-Tags
 
@@ -85,11 +99,13 @@ Für ein Backup genügt eine Kopie von `data/`.
 
 ## Entwicklung
 
-Voraussetzungen: Go (Version aus `go.mod`) und Typst (Version aus dem `Dockerfile`).
+Voraussetzungen: Go (Version aus `go.mod`), Node.js 26 und Typst (Version aus dem `Dockerfile`).
 
 ```sh
+(cd web/ui && npm ci && npm run build)          # Weboberfläche → web/static/app
 go test ./...                                   # inkl. DIN-Geometrie-Tests
 go run ./cmd/briefwerk serve                    # http://localhost:8080
+(cd web/ui && npm run dev)                      # Oberfläche mit Hot Reload, /api → :8080
 go run ./cmd/briefwerk sample > brief.json      # Beispielbrief
 go run ./cmd/briefwerk render -mode flat brief.json brief.pdf
 ```

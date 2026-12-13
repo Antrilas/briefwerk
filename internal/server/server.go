@@ -35,16 +35,34 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/version", s.version)
 	mux.HandleFunc("GET /api/sample", s.sample)
 	mux.HandleFunc("POST /api/render", s.render)
-	mux.Handle("GET /", http.FileServerFS(web.Static()))
+	s.routesContacts(mux)
+	s.routesSenders(mux)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, errors.New("unbekannter API-Pfad"))
+	})
+	mux.Handle("/", staticCache(http.FileServerFS(web.Static())))
 	return s.securityHeaders(mux)
 }
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self' blob:; object-src 'self' blob:; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// staticCache: index.html immer neu laden (sonst sieht man nach einem Update
+// die alte Oberfläche), gehashte Dateien unter /assets/ dauerhaft cachen.
+func staticCache(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -91,6 +109,10 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request) {
 	}
 	l.Normalize(time.Now().In(s.Location))
 	if err := l.Validate(); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	if err := s.resolveImages(r, &l); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return
 	}

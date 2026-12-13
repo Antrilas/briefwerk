@@ -4,3 +4,5 @@ data
 *.pdf
 docker-compose.yml
 README.md
+web/ui/node_modules
+web/static/app

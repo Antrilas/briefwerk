@@ -68,15 +68,21 @@
 
 #let header-block(sender, geo) = {
   place(top + left, dx: 0mm, dy: 0mm, probe("header"))
+  // Briefkopf: Logo links, Name rechts; beides innerhalb der Kopfhöhe der Form
+  let y0 = if geo.header-height < 40mm { 8mm } else { 12mm }
+  let height = geo.header-height - y0 - 4mm
+  if sender.at("logo", default: "") not in (none, "") {
+    place(top + left, dx: page-left, dy: y0, box(
+      width: 80mm,
+      height: height,
+      align(left + horizon, image(sender.logo, height: calc.min(18mm, height.to-absolute()), fit: "contain")),
+    ))
+  }
   place(
     top + right,
     dx: -page-right,
-    dy: 12mm,
-    box(width: 105mm, height: geo.header-height - 17mm, align(right, {
-      if sender.at("logo", default: none) != none {
-        image(sender.logo, height: 14mm)
-        v(2mm)
-      }
+    dy: y0,
+    box(width: 100mm, height: height, align(right + horizon, {
       text(size: 15pt, weight: "semibold", tracking: 0.3pt, sender.name)
       if sender.at("tagline", default: none) not in (none, "") {
         linebreak()
@@ -267,7 +273,7 @@
       linebreak()
       sig.company
     }
-    if sig.at("image", default: none) != none {
+    if sig.at("image", default: "") not in (none, "") {
       block(above: 2mm, below: 2mm, image(sig.image, height: 3 * line-height))
     } else {
       v(3 * line-height)

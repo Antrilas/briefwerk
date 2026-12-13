@@ -1,0 +1,67 @@
+// Dünne Hülle um fetch: wirft bei Fehlern eine Error mit der Meldung des Servers.
+
+async function request(method, path, body) {
+  const opts = { method, headers: {} };
+  if (body instanceof FormData) {
+    opts.body = body;
+  } else if (body !== undefined) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch("api/" + path, opts);
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      msg = (await res.json()).error || msg;
+    } catch {}
+    throw new Error(msg);
+  }
+  if (res.status === 204) return null;
+  const type = res.headers.get("Content-Type") || "";
+  return type.includes("application/json") ? res.json() : res;
+}
+
+export const api = {
+  get: (p) => request("GET", p),
+  post: (p, b) => request("POST", p, b),
+  put: (p, b) => request("PUT", p, b),
+  del: (p) => request("DELETE", p),
+};
+
+export async function uploadImage(file) {
+  const fd = new FormData();
+  fd.append("file", file);
+  return (await api.post("images", fd)).id;
+}
+
+/** Rendert einen Brief und liefert {blob, filename}. */
+export async function renderLetter(letter, mode = "flat") {
+  const res = await fetch(`api/render?mode=${mode}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(letter),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(data.error);
+  }
+  const m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+  return { blob: await res.blob(), filename: m ? m[1] : "brief.pdf" };
+}
+
+export function download(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export function debounce(fn, ms) {
+  let t;
+  return (...args) => {
+    clearTimeout(t);
+    t = setTimeout(() => fn(...args), ms);
+  };
+}
