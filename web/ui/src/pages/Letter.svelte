@@ -118,7 +118,7 @@
     downloading = true;
     try {
       const contacts = $state.snapshot(d.seriesContacts);
-      const { blob, filename, warnings, count } = await createSeries(letter, seriesRecipients(contacts), $state.snapshot(d), d.mode, d.seriesOutput);
+      const { blob, filename, warnings, count } = await createSeries(letter, seriesRecipients(contacts), $state.snapshot(d), d.mode, d.seriesOutput, !!d.duplex);
       download(blob, filename);
       toast(`Serienbrief mit ${count} Briefen erzeugt und im Archiv abgelegt` + (warnings.length ? "\n" + warnings.slice(0, 5).join("\n") + (warnings.length > 5 ? `\n… und ${warnings.length - 5} weitere Hinweise` : "") : ""));
       Promise.all(contacts.map((c) => api.post(`contacts/${c.id}/used`))).catch(() => {});
@@ -315,6 +315,9 @@
           <option value="files">ZIP: ein PDF je Empfänger</option>
           <option value="both">ZIP: Druck-PDF + Einzel-PDFs</option>
         </select>
+        {#if d.seriesOutput !== "files"}
+          <label class="check small duplex" title="Leerseite nach Briefen mit ungerader Seitenzahl, damit jeder Brief auf einem neuen Blatt beginnt"><input type="checkbox" bind:checked={d.duplex} /> beidseitig</label>
+        {/if}
       {/if}
       <button class="primary" disabled={missing.length > 0 || downloading} title={missing.length ? "Es fehlt: " + missing.join(", ") : ""} onclick={doDownload}>{d.series ? `Serienbrief erzeugen (${d.seriesContacts.length})` : d.mode === "both" ? "ZIP herunterladen" : "PDF herunterladen"}</button>
     {/snippet}
@@ -350,6 +353,7 @@
   .mt { margin-top: .6rem; }
   .form :global(.subject) { font-weight: 600; }
   .row { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+  .duplex { margin: 0; white-space: nowrap; }
   .rhead { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; margin-top: .6rem; }
   .seg button { border: 0; border-radius: 0; padding: .2rem .75rem; font-size: .85rem; background: transparent; }

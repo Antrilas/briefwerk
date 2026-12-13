@@ -34,6 +34,7 @@ type seriesRequest struct {
 	Draft      json.RawMessage   `json:"draft"`
 	Mode       string            `json:"mode"`   // flat | source | both: Dateien je Empfänger (archiviert)
 	Output     string            `json:"output"` // print | files | both
+	Duplex     bool              `json:"duplex"` // Druck-PDF: jeder Brief beginnt auf einem neuen Blatt
 	Recipients []seriesRecipient `json:"recipients"`
 }
 
@@ -164,7 +165,7 @@ func (s *Server) createSeries(w http.ResponseWriter, r *http.Request) {
 
 	var printPDF []byte
 	if req.Output != "files" {
-		if printPDF, err = s.Renderer.Merge(r.Context(), printPDFs); err != nil {
+		if printPDF, err = s.Renderer.Merge(r.Context(), printPDFs, req.Duplex); err != nil {
 			s.renderFailed(w, err)
 			return
 		}

@@ -135,6 +135,16 @@ func (s *Store) DeleteContact(ctx context.Context, id int64) error {
 	return nil
 }
 
+// DeleteContactsByTag löscht alle Kontakte mit dem Tag (Groß-/Kleinschreibung egal).
+func (s *Store) DeleteContactsByTag(ctx context.Context, tag string) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM contacts WHERE EXISTS
+		(SELECT 1 FROM json_each(contacts.tags) WHERE lower(value) = lower(?))`, tag)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // MarkContactUsed zählt die Verwendung als Empfänger (für die Sortierung).
 func (s *Store) MarkContactUsed(ctx context.Context, id int64) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE contacts SET use_count = use_count + 1,

@@ -84,11 +84,11 @@ export async function createLetter(letter, draft, mode, contactId = null) {
  * Serienbrief: letter ist der gemeinsame Brief, recipients die Empfänger
  * ({contact_id, lines, vars}). output: print | files | both.
  */
-export async function createSeries(letter, recipients, draft, mode, output) {
+export async function createSeries(letter, recipients, draft, mode, output, duplex = false) {
   const res = await fetch("api/series", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ letter, recipients, draft, mode, output }),
+    body: JSON.stringify({ letter, recipients, draft, mode, output, duplex }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({ error: res.statusText }));

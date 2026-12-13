@@ -22,6 +22,19 @@
     notes: "", tags: [], fields: {}, preferred_template_id: null,
   });
 
+  async function deleteTag() {
+    const n = tags[tag];
+    if (!confirm(`Alle ${n} Kontakte mit dem Tag „${tag}“ endgültig löschen?\n\nArchivierte Briefe an diese Kontakte bleiben erhalten.`)) return;
+    try {
+      const { deleted } = await api.del("contacts?tag=" + encodeURIComponent(tag));
+      toast(`${deleted} Kontakte gelöscht`);
+      tag = "";
+      load();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
   async function load() {
     try {
       const params = new URLSearchParams({ q, tag });
@@ -117,6 +130,9 @@
       {#each Object.entries(tags) as [t, n]}
         <button class="tag" class:active={tag === t} onclick={() => { tag = tag === t ? "" : t; load(); }}>{t} <span class="muted">{n}</span></button>
       {/each}
+      {#if tag}
+        <button class="link small danger-link" onclick={deleteTag}>Alle {tags[tag]} mit Tag „{tag}“ löschen …</button>
+      {/if}
     </div>
   {/if}
 
@@ -179,6 +195,7 @@
 {/if}
 
 <style>
+  .danger-link { color: var(--err); margin-left: auto; }
   .pref { margin-top: .75rem; max-width: 360px; }
   .grow { flex: 1; }
   .tags { margin-bottom: 1rem; }

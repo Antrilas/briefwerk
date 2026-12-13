@@ -29,6 +29,10 @@ type Server struct {
 	Version  string
 	Log      *slog.Logger
 	Location *time.Location
+	// DBPath, BackupDir, BackupKeep: für System-Seite und Backups (optional)
+	DBPath     string
+	BackupDir  string
+	BackupKeep int
 }
 
 func (s *Server) Handler() http.Handler {
@@ -42,6 +46,7 @@ func (s *Server) Handler() http.Handler {
 	s.routesSenders(mux)
 	s.routesTemplates(mux)
 	s.routesArchive(mux)
+	s.routesSystem(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("unbekannter API-Pfad"))
 	})

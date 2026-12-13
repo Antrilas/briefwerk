@@ -6,8 +6,8 @@ Briefwerk setzt Geschäfts- und Privatbriefe nach **DIN 5008** (Form A und B) mi
 [Typst](https://typst.app). Brieftexte werden in **Markdown** geschrieben, das
 Ergebnis ist ein archivtaugliches **PDF/A**.
 
-> **Status:** Phase 6. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen,
-> Brief-Editor mit Live-Vorschau, Archiv und Serienbrief stehen.
+> **Status:** Phase 8. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen,
+> Brief-Editor mit Live-Vorschau, Archiv, Serienbrief und Backups stehen.
 
 ## Merkmale
 
@@ -53,7 +53,8 @@ Ergebnis ist ein archivtaugliches **PDF/A**.
   „alle Treffer“, bis 500). Platzhalter wie `{{empfaenger.anrede}}` werden je
   Empfänger ersetzt; die Vorschau lässt sich auf jeden Empfänger umschalten.
   Ergebnis: ein PDF zum Drucken mit allen Briefen, ein ZIP mit einem PDF je
-  Empfänger oder beides. Jeder Brief wird einzeln archiviert und ist im Archiv
+  Empfänger oder beides. Für den beidseitigen Druck fügt Briefwerk auf Wunsch
+  Leerseiten ein, damit jeder Brief auf einem neuen Blatt beginnt. Jeder Brief wird einzeln archiviert und ist im Archiv
   als Serie erkennbar. Fehlt bei einem Empfänger etwas, wird nichts erzeugt.
 - **Archiv:** Jeder erzeugte Brief wird mit seinen PDFs, den Briefdaten,
   SHA-256-Prüfsummen und der Typst-Version abgelegt. Einträge sind unveränderlich
@@ -100,13 +101,41 @@ Alles Veränderliche liegt im Volume `/data`:
 | Pfad | Inhalt |
 |---|---|
 | `briefwerk.db` | SQLite-Datenbank |
+| `backups/` | automatische Backups (siehe unten) |
 | `.cache/` | entpackte Schriften und Arbeitsordner; kann gelöscht werden |
 | `layouts/` | optional: eigene Layouts (siehe unten) |
 
 Die Datenbank enthält Adressbuch, Absenderprofile samt Logos und Unterschriften,
 Vorlagen und das Archiv mit allen erzeugten PDFs (rund 40 KB je PDF).
-Für ein Backup genügt eine Kopie von `data/`. Das Adressbuch lässt sich zusätzlich
-jederzeit als vCard oder CSV exportieren.
+
+**Automatische Backups:** Briefwerk legt einmal täglich eine konsistente Kopie
+der Datenbank unter `data/backups/` an und behält die letzten 14
+(`BRIEFWERK_BACKUP_KEEP`, `0` schaltet ab). Auf der Seite **System** siehst du
+die Backups, kannst sofort eins anlegen und sie herunterladen. Da die Backups
+im selben Ordner liegen, kopiere `data/` (oder `data/backups/`) zusätzlich
+regelmäßig auf einen anderen Rechner.
+
+Backup von außen, z. B. per Cron, auch bei laufendem Briefwerk:
+
+```sh
+docker exec briefwerk /app/briefwerk backup
+```
+
+**Wiederherstellen** geht nur bei gestopptem Briefwerk (eine Sperre im
+Datenordner verhindert es sonst). Die bisherige Datenbank bleibt als
+`briefwerk.db.vor-wiederherstellung-…` erhalten:
+
+```sh
+docker compose stop briefwerk
+docker compose run --rm briefwerk restore briefwerk-2026-12-13_030000.db
+docker compose start briefwerk
+```
+
+Ein Dateiname ohne Pfad wird in `data/backups/` gesucht. Ältere Backups werden
+beim Start automatisch auf den aktuellen Stand gebracht; Backups einer neueren
+Briefwerk-Version werden abgelehnt.
+
+Das Adressbuch lässt sich zusätzlich jederzeit als vCard oder CSV exportieren.
 
 ### Eigene Layouts
 
@@ -140,7 +169,8 @@ Weitere Dateien (Bilder, Schriften als Grafik o. Ä.) im selben Ordner sind unte
 | `BRIEFWERK_DATA` | `/data` | Datenverzeichnis |
 | `BRIEFWERK_RENDER_JOBS` | `1` | Threads je Render-Vorgang |
 | `BRIEFWERK_RENDER_CONCURRENCY` | `1` | gleichzeitige Render-Vorgänge |
-| `TZ` | `Europe/Berlin` | Zeitzone für das Briefdatum |
+| `BRIEFWERK_BACKUP_KEEP` | `14` | Anzahl der täglichen Backups, `0` = aus |
+| `TZ` | `Europe/Berlin` | Zeitzone für das Briefdatum und die Backup-Namen |
 | `GOMEMLIMIT` | `48MiB` | weiches Speicherlimit des Go-Prozesses |
 
 ## Entwicklung

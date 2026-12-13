@@ -33,7 +33,8 @@ func newTestServer(t *testing.T) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Store: st, Renderer: rd, Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Location: time.UTC}
+	s := &Server{Store: st, Renderer: rd, Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Location: time.UTC,
+		DBPath: filepath.Join(dir, "t.db"), BackupDir: filepath.Join(dir, "backups"), BackupKeep: 2}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return ts

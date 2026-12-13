@@ -52,6 +52,7 @@ export function freshDraft() {
     series: false, // Serienbrief: Empfänger in seriesContacts
     seriesContacts: [],
     seriesOutput: "print", // print | files | both
+    duplex: false, // Druck-PDF: Leerseiten für beidseitigen Druck
     fields: Object.fromEntries(FIELD_KEYS.map((k) => [k, ""])),
     custom: {},
     date: today(),

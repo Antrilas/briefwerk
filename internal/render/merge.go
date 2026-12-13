@@ -25,7 +25,10 @@ func PageCount(pdf []byte) int {
 // zusammen. Die Seiten werden unverändert als Vektorgrafik übernommen; das
 // funktioniert mit jedem Layout. Das Ergebnis ist kein PDF/A (Typst erlaubt
 // eingebettete PDFs dort nicht) und ist nur zum Drucken gedacht.
-func (r *Renderer) Merge(ctx context.Context, pdfs [][]byte) ([]byte, error) {
+//
+// duplex: Briefe mit ungerader Seitenzahl bekommen eine leere Seite, damit
+// beim beidseitigen Druck jeder Brief auf einem neuen Blatt beginnt.
+func (r *Renderer) Merge(ctx context.Context, pdfs [][]byte, duplex bool) ([]byte, error) {
 	if len(pdfs) == 0 {
 		return nil, errors.New("keine PDFs zum Zusammenfügen")
 	}
@@ -64,6 +67,10 @@ func (r *Renderer) Merge(ctx context.Context, pdfs [][]byte) ([]byte, error) {
 			}
 			first = false
 			fmt.Fprintf(&src, "#image(%q, page: %d)\n", name, p)
+		}
+		if duplex && n%2 == 1 && i < len(pdfs)-1 {
+			// leere A4-Seite (die Briefe sind A4)
+			src.WriteString("#pagebreak()\n#box(width: 210mm, height: 297mm)\n")
 		}
 	}
 	if err := os.WriteFile(filepath.Join(work, "merge.typ"), []byte(src.String()), 0o600); err != nil {

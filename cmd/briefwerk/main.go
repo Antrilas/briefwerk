@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,6 +35,7 @@ type config struct {
 	Jobs        int
 	Concurrency int
 	TZ          string
+	BackupKeep  int
 }
 
 func loadConfig() config {
@@ -44,6 +46,7 @@ func loadConfig() config {
 		Jobs:        envInt("BRIEFWERK_RENDER_JOBS", 1),
 		Concurrency: envInt("BRIEFWERK_RENDER_CONCURRENCY", 1),
 		TZ:          env("TZ", "Europe/Berlin"),
+		BackupKeep:  envIntZero("BRIEFWERK_BACKUP_KEEP", 14),
 	}
 }
 
@@ -62,10 +65,14 @@ func main() {
 		err = json.NewEncoder(os.Stdout).Encode(letter.Sample())
 	case "healthcheck":
 		err = healthcheck()
+	case "backup":
+		err = backupCmd(os.Args[2:])
+	case "restore":
+		err = restoreCmd(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("briefwerk", version)
 	default:
-		fmt.Fprintf(os.Stderr, "Aufruf: briefwerk [serve | render | sample | healthcheck | version]\n")
+		fmt.Fprintf(os.Stderr, "Aufruf: briefwerk [serve | render | sample | backup | restore | healthcheck | version]\n")
 		os.Exit(2)
 	}
 	if err != nil {
@@ -84,11 +91,17 @@ func serve() error {
 	if err := ensureWritable(cfg.DataDir); err != nil {
 		return err
 	}
+	lock, err := lockDataDir(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(ctx, filepath.Join(cfg.DataDir, "briefwerk.db"))
+	dbPath := filepath.Join(cfg.DataDir, "briefwerk.db")
+	st, err := store.Open(ctx, dbPath)
 	if err != nil {
 		return fmt.Errorf("Datenbank: %w", err)
 	}
@@ -108,6 +121,7 @@ func serve() error {
 		Addr: cfg.Addr,
 		Handler: (&server.Server{
 			Store: st, Renderer: rd, Version: version, Log: log, Location: loc,
+			DBPath: dbPath, BackupDir: backupDir(cfg), BackupKeep: cfg.BackupKeep,
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -116,6 +130,9 @@ func serve() error {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
+	if cfg.BackupKeep > 0 {
+		go autoBackup(ctx, st, cfg, loc, log)
+	}
 	log.Info("Briefwerk gestartet", "version", version, "addr", cfg.Addr, "daten", cfg.DataDir)
 
 	select {
@@ -192,6 +209,89 @@ func renderCmd(args []string) error {
 	return os.WriteFile(fs.Arg(1), pdf, 0o644)
 }
 
+func backupDir(cfg config) string { return filepath.Join(cfg.DataDir, "backups") }
+
+// autoBackup legt einmal täglich ein Backup an (stündliche Prüfung, damit
+// Neustarts und Ruhezeiten des Rechners nichts auslassen).
+func autoBackup(ctx context.Context, st *store.Store, cfg config, loc *time.Location, log *slog.Logger) {
+	run := func() {
+		name, err := st.AutoBackup(ctx, backupDir(cfg), time.Now().In(loc), 24*time.Hour, cfg.BackupKeep)
+		if err != nil {
+			log.Error("Automatisches Backup fehlgeschlagen", "err", err)
+		} else if name != "" {
+			log.Info("Automatisches Backup angelegt", "datei", name)
+		}
+	}
+	timer := time.NewTimer(time.Minute)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			run()
+			timer.Reset(time.Hour)
+		}
+	}
+}
+
+// backupCmd: briefwerk backup [ziel.db] – auch bei laufendem Server möglich.
+func backupCmd(args []string) error {
+	cfg := loadConfig()
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(cfg.DataDir, "briefwerk.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	dst := ""
+	if len(args) > 0 {
+		dst = args[0]
+	} else {
+		dst = filepath.Join(backupDir(cfg), store.BackupPrefix+time.Now().Format("2006-01-02_150405")+store.BackupSuffix)
+	}
+	if err := st.Backup(ctx, dst); err != nil {
+		return err
+	}
+	fmt.Println("Backup geschrieben:", dst)
+	return nil
+}
+
+// restoreCmd: briefwerk restore backup.db – nur bei gestopptem Server.
+func restoreCmd(args []string) error {
+	if len(args) != 1 {
+		return errors.New("Aufruf: briefwerk restore <backup.db> (Briefwerk vorher stoppen)")
+	}
+	cfg := loadConfig()
+	lock, err := lockDataDir(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	ctx := context.Background()
+	src := args[0]
+	if !filepath.IsAbs(src) && !strings.Contains(src, string(filepath.Separator)) {
+		// nur ein Dateiname: im Backup-Verzeichnis suchen
+		if _, err := os.Stat(src); err != nil {
+			src = filepath.Join(backupDir(cfg), src)
+		}
+	}
+	stats, err := store.CheckBackup(ctx, src, store.SchemaVersion())
+	if err != nil {
+		return err
+	}
+	kept, err := store.Restore(ctx, src, filepath.Join(cfg.DataDir, "briefwerk.db"))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Wiederhergestellt aus %s: %d Kontakte, %d Vorlagen, %d archivierte Briefe.\n",
+		src, stats.Contacts, stats.Templates, stats.Letters)
+	if kept != "" {
+		fmt.Println("Die bisherige Datenbank liegt unter", kept)
+	}
+	return nil
+}
+
 // healthcheck wird vom Docker-HEALTHCHECK aufgerufen (kein curl im Image).
 func healthcheck() error {
 	_, port, err := net.SplitHostPort(loadConfig().Addr)
@@ -225,6 +325,14 @@ func ensureWritable(dir string) error {
 
 func env(key, def string) string {
 	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+// envIntZero erlaubt auch 0 (z. B. Backups abschalten).
+func envIntZero(key string, def int) int {
+	if v, err := strconv.Atoi(os.Getenv(key)); err == nil && v >= 0 {
 		return v
 	}
 	return def
