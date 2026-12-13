@@ -1,68 +1,62 @@
 <script>
-  import { onMount, onDestroy } from "svelte";
+  import { onMount } from "svelte";
   import { api, renderLetter, download, debounce } from "../lib/api.js";
   import { toast, toastError } from "../lib/toast.svelte.js";
+  import {
+    freshDraft, migrateDraft, applyTemplate, buildLetter, missingFields, fieldLabel,
+    letterVars, expand, hasPlaceholder,
+  } from "../lib/letter.js";
   import RecipientPicker from "../components/RecipientPicker.svelte";
   import Modal from "../components/Modal.svelte";
   import MarkdownEditor from "../components/MarkdownEditor.svelte";
+  import PdfPreview from "../components/PdfPreview.svelte";
 
   const DRAFT_KEY = "briefwerk.entwurf";
-  const today = () => new Date().toISOString().slice(0, 10);
-
-  const fresh = () => ({
-    senderId: null,
-    recipient: null, // { contact, fromBook }
-    notes: "",
-    yourRef: "",
-    yourMessage: "",
-    ourRef: "",
-    date: today(),
-    subject: "",
-    salutation: "",
-    salutationTouched: false,
-    body: "",
-    closing: "Mit freundlichen Grüßen",
-    enclosures: "",
-    form: "B",
-    marks: true,
-  });
 
   function loadDraft() {
     try {
       const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
-      if (saved) return { ...fresh(), ...saved };
+      if (saved) return migrateDraft(saved);
     } catch {}
-    return fresh();
+    return null;
   }
 
   let senders = $state([]);
-  let d = $state(loadDraft());
-  let mode = $state("flat");
-  let previewURL = $state("");
-  let previewError = $state("");
-  let previewBusy = $state(false);
+  let templates = $state([]);
+  let specs = $state([]);
+  const restored = loadDraft();
+  let d = $state(restored ?? freshDraft());
+  let ready = $state(false);
   let downloading = $state(false);
   let offerSave = $state(null); // { contact, dups }
   let manualPreview = $state(null);
 
+  const tpl = $derived(templates.find((t) => t.id === d.templateId) ?? null);
   const sender = $derived(senders.find((s) => s.id === d.senderId));
-  const missing = $derived(
-    [!sender && "Absender", !d.recipient && "Empfänger", !d.subject.trim() && "Betreff"].filter(Boolean),
-  );
+  const spec = $derived(Object.fromEntries(specs.map((s) => [s.key, s])));
 
   onMount(async () => {
     try {
-      senders = await api.get("senders");
+      [senders, templates, { fields: specs }] = await Promise.all([
+        api.get("senders"), api.get("templates"), api.get("templates/fields"),
+      ]);
+      if (!templates.find((t) => t.id === d.templateId)) {
+        // neuer Entwurf oder Vorlage gelöscht: Standardvorlage (die erste)
+        applyTemplate(d, templates[0], null);
+      }
       if (!senders.find((s) => s.id === d.senderId)) {
         d.senderId = (senders.find((s) => s.is_default) ?? senders[0])?.id ?? null;
+      }
+      // Empfänger aus älteren Entwürfen: Platzhalterwerte nachladen
+      const r = d.recipient;
+      if (r?.fromBook && r.contact.id && !r.contact.placeholders) {
+        api.get(`contacts/${r.contact.id}`).then((c) => (d.recipient = { contact: c, fromBook: true })).catch(() => {});
       }
     } catch (e) {
       toastError(e);
     }
+    ready = true;
   });
-
-  let rawURL = "";
-  onDestroy(() => rawURL && URL.revokeObjectURL(rawURL));
 
   // Entwurf lokal sichern
   $effect(() => {
@@ -83,97 +77,47 @@
   });
 
   const recipientView = $derived(d.recipient?.fromBook ? d.recipient.contact : manualPreview);
+  const vars = $derived(letterVars(sender, recipientView));
+  const missing = $derived(
+    ready ? missingFields(d, tpl, specs, { sender, recipient: d.recipient }) : ["…"],
+  );
+  // Für die Vorschau reichen Absender, Empfänger und Betreff
+  const previewMissing = $derived(missing.filter((m) => ["Absender", "Empfänger", fieldLabel(tpl, spec.subject ?? { label: "Betreff" })].includes(m)));
+  const letter = $derived(ready && sender ? buildLetter($state.snapshot(d), tpl, sender, recipientView) : null);
 
-  // Anrede vorschlagen, solange sie nicht von Hand geändert wurde
-  $effect(() => {
-    if (!d.salutationTouched) d.salutation = recipientView?.letter_salutation ?? "Sehr geehrte Damen und Herren,";
-  });
-
-  function lines(text) {
-    return text.split("\n").map((l) => l.trim()).filter(Boolean);
+  function chooseTemplate(t) {
+    if (t.id === d.templateId) return;
+    applyTemplate(d, t, tpl);
   }
 
-  function germanDate(iso) {
-    const [y, m, day] = (iso || today()).split("-");
-    return `${day}.${m}.${y}`;
-  }
-
-  function buildLetter() {
-    const s = sender;
-    const info = [
-      { label: "Ihr Zeichen", value: d.yourRef },
-      { label: "Ihre Nachricht vom", value: d.yourMessage },
-      { label: "Unser Zeichen", value: d.ourRef },
-      { label: "Ansprechpartner", value: s.contact_person },
-      { label: "Telefon", value: s.phone },
-      { label: "E-Mail", value: s.email },
-      { label: "Web", value: s.website },
-    ].filter((i) => i.value?.trim());
-    return {
-      layout: { form: d.form, marks: d.marks },
-      sender: {
-        name: s.name,
-        tagline: s.tagline,
-        "return-line": s.return_line,
-        footer: s.footer,
-        ...(s.logo_image_id ? { "logo-image": s.logo_image_id } : {}),
-      },
-      recipient: { notes: lines(d.notes), lines: recipientView?.address_lines ?? [] },
-      info,
-      date: germanDate(d.date),
-      subject: d.subject,
-      salutation: d.salutation,
-      body: d.body,
-      closing: d.closing,
-      signature: {
-        company: s.signature_company,
-        name: s.signature_name,
-        title: s.signature_title,
-        ...(s.signature_image_id ? { "image-id": s.signature_image_id } : {}),
-      },
-      enclosures: lines(d.enclosures),
-      copies: [],
-    };
-  }
-
-  // Vorschau: neu rendern, kurz nachdem sich etwas geändert hat
-  const refreshPreview = debounce(async () => {
-    if (missing.length) return;
-    previewBusy = true;
-    try {
-      const { blob } = await renderLetter(buildLetter(), "flat");
-      if (rawURL) URL.revokeObjectURL(rawURL);
-      rawURL = URL.createObjectURL(blob);
-      previewURL = rawURL + "#toolbar=0&navpanes=0&view=FitH";
-      previewError = "";
-    } catch (e) {
-      previewError = e.message;
-    } finally {
-      previewBusy = false;
+  function onRecipientChange() {
+    const pref = d.recipient?.fromBook ? d.recipient.contact.preferred_template_id : null;
+    const t = pref && templates.find((t) => t.id === pref);
+    if (t && t.id !== d.templateId) {
+      applyTemplate(d, t, tpl);
+      toast(`Vorlage „${t.name}“ gewählt (bevorzugt für diesen Empfänger)`);
     }
-  }, 700);
+  }
 
-  $effect(() => {
-    // Abhängigkeiten registrieren
-    JSON.stringify($state.snapshot(d));
-    recipientView;
-    sender;
-    refreshPreview();
-  });
+  // Sichtbarkeit / Sperre eines Bausteins in der aktuellen Vorlage
+  const shown = (key) => tpl?.fields?.[key]?.visible ?? spec[key]?.default?.visible ?? true;
+  const locked = (key) => !!tpl?.fields?.[key]?.locked;
+  const label = (key) => (spec[key] ? fieldLabel(tpl, spec[key]) : key) + (tpl?.fields?.[key]?.required ? " *" : "");
+  const resolved = (text) => (hasPlaceholder(text) ? expand(text, vars) : null);
 
   async function doDownload() {
     downloading = true;
     try {
-      const { blob, filename } = await renderLetter(buildLetter(), mode);
+      const { blob, filename, warnings } = await renderLetter(letter, d.mode);
       download(blob, filename);
-      toast(mode === "flat" ? "PDF (flach) erzeugt" : "PDF mit Quelldaten erzeugt");
+      toast((d.mode === "flat" ? "PDF (flach) erzeugt" : "PDF mit Quelldaten erzeugt") + (warnings.length ? "\n" + warnings.join("\n") : ""));
       const r = d.recipient;
       if (r?.fromBook && r.contact.id) {
         api.post(`contacts/${r.contact.id}/used`).catch(() => {});
       } else if (r && manualPreview) {
         const c = $state.snapshot(r.contact);
         const dups = await api.post("contacts/duplicates", c);
-        offerSave = { contact: c, dups };
+        offerSave = { contact: { ...c, preferred_template_id: null }, dups };
       }
     } catch (e) {
       toastError(e);
@@ -202,10 +146,32 @@
 
   function newLetter() {
     if (!confirm("Aktuellen Entwurf verwerfen und neuen Brief beginnen?")) return;
-    const keep = { senderId: d.senderId, form: d.form, marks: d.marks };
-    d = { ...fresh(), ...keep };
+    const keep = tpl;
+    const senderId = d.senderId;
+    d = freshDraft();
+    applyTemplate(d, keep ?? templates[0], null);
+    if (!keep?.sender_id) d.senderId = senderId;
   }
 </script>
+
+{#snippet hint(text)}
+  {@const r = resolved(text)}
+  {#if r !== null}<div class="resolved small" title="So erscheint es im Brief">→ {r || "(leer)"}</div>{/if}
+{/snippet}
+
+{#snippet field(key, id, opts = {})}
+  {#if shown(key)}
+    <div class={opts.cls}>
+      <label for={id}>{label(key)}</label>
+      {#if opts.multi}
+        <textarea {id} rows={opts.rows ?? 1} bind:value={d.fields[key]} readonly={locked(key)} placeholder={opts.placeholder}></textarea>
+      {:else}
+        <input {id} bind:value={d.fields[key]} readonly={locked(key)} placeholder={opts.placeholder} class={opts.inputCls} />
+      {/if}
+      {@render hint(d.fields[key])}
+    </div>
+  {/if}
+{/snippet}
 
 <div class="letter">
   <section class="form">
@@ -215,6 +181,17 @@
       <button onclick={newLetter}>Neuer Brief</button>
     </div>
 
+    {#if templates.length > 1}
+      <div class="tiles" role="radiogroup" aria-label="Vorlage">
+        {#each templates as t (t.id)}
+          <button role="radio" aria-checked={t.id === d.templateId} class="tile" class:on={t.id === d.templateId} onclick={() => chooseTemplate(t)}>
+            {t.name}
+          </button>
+        {/each}
+        <a class="small edit" href="#/vorlagen" title="Vorlagen bearbeiten">Vorlagen bearbeiten</a>
+      </div>
+    {/if}
+
     <h3>Absender</h3>
     {#if senders.length}
       <select bind:value={d.senderId} aria-label="Absender">
@@ -222,39 +199,50 @@
           <option value={s.id}>{s.label} – {s.name}</option>
         {/each}
       </select>
-    {:else}
+    {:else if ready}
       <p class="warn">Noch kein Absender angelegt. <a href="#/absender">Absender anlegen</a></p>
     {/if}
 
     <h3>Empfänger</h3>
-    <RecipientPicker bind:recipient={d.recipient} onchange={() => (d.salutationTouched = false)} />
-    <div class="mt">
-      <label for="l-notes">Vermerk (z. B. Einschreiben, Persönlich) – eine Angabe pro Zeile</label>
-      <textarea id="l-notes" rows="1" bind:value={d.notes}></textarea>
-    </div>
+    <RecipientPicker bind:recipient={d.recipient} onchange={onRecipientChange} />
+    {@render field("notes", "l-notes", { multi: true, cls: "mt" })}
 
-    <h3>Bezugszeichen und Datum</h3>
+    {#if ["your_ref", "your_date", "our_ref", "our_date"].some(shown) || tpl?.custom_fields?.length}
+      <h3>{d.refStyle === "line" ? "Bezugszeichenzeile" : "Bezugszeichen"} und Datum</h3>
+    {:else}
+      <h3>Datum</h3>
+    {/if}
     <div class="grid g4">
-      <div><label for="l-yr">Ihr Zeichen</label><input id="l-yr" bind:value={d.yourRef} /></div>
-      <div><label for="l-ym">Ihre Nachricht vom</label><input id="l-ym" bind:value={d.yourMessage} placeholder="TT.MM.JJJJ" /></div>
-      <div><label for="l-or">Unser Zeichen</label><input id="l-or" bind:value={d.ourRef} /></div>
+      {@render field("your_ref", "l-yr")}
+      {@render field("your_date", "l-ym", { placeholder: "TT.MM.JJJJ" })}
+      {@render field("our_ref", "l-or")}
+      {@render field("our_date", "l-od", { placeholder: "TT.MM.JJJJ" })}
+      {#each tpl?.custom_fields ?? [] as cf (cf.key)}
+        <div>
+          <label for="l-c-{cf.key}">{cf.label}{cf.required ? " *" : ""}</label>
+          <input id="l-c-{cf.key}" bind:value={d.custom[cf.key]} />
+          {@render hint(d.custom[cf.key])}
+        </div>
+      {/each}
       <div><label for="l-date">Datum</label><input id="l-date" type="date" bind:value={d.date} /></div>
     </div>
 
     <h3>Inhalt</h3>
     <div class="grid">
-      <div><label for="l-subj">Betreff</label><input id="l-subj" bind:value={d.subject} class="subject" /></div>
+      {@render field("subject", "l-subj", { inputCls: "subject" })}
+      {@render field("salutation", "l-sal")}
       <div>
-        <label for="l-sal">Anrede</label>
-        <input id="l-sal" bind:value={d.salutation} oninput={() => (d.salutationTouched = true)} />
-      </div>
-      <div>
-        <label for="l-body">Text</label>
-        <MarkdownEditor id="l-body" label="Brieftext" bind:value={d.body} />
+        <label for="l-body">{label("body")}</label>
+        {#if locked("body")}
+          <textarea id="l-body" class="mono" rows="10" readonly value={d.fields.body}></textarea>
+        {:else}
+          <MarkdownEditor id="l-body" label="Brieftext" bind:value={d.fields.body} />
+        {/if}
       </div>
       <div class="grid g2">
-        <div><label for="l-close">Grußformel</label><input id="l-close" bind:value={d.closing} /></div>
-        <div><label for="l-enc">Anlagen (eine pro Zeile)</label><textarea id="l-enc" rows="2" bind:value={d.enclosures}></textarea></div>
+        {@render field("closing", "l-close")}
+        {@render field("enclosures", "l-enc", { multi: true, rows: 2 })}
+        {@render field("copies", "l-cc", { multi: true, rows: 2 })}
       </div>
     </div>
 
@@ -264,32 +252,18 @@
       <label class="check"><input type="radio" bind:group={d.form} value="A" /> Form A</label>
       <label class="check"><input type="checkbox" bind:checked={d.marks} /> Falz- und Lochmarken</label>
     </div>
+    <p class="muted small">* Pflichtfeld der Vorlage. Platzhalter wie <code>{"{{empfaenger.anrede}}"}</code> werden beim Erzeugen ersetzt.</p>
   </section>
 
-  <section class="preview">
-    <div class="pbar">
-      <span class="muted small">
-        {#if missing.length}Für die Vorschau fehlt: {missing.join(", ")}{:else if previewBusy}Aktualisiere …{:else}Vorschau{/if}
-      </span>
-      <span style="flex:1"></span>
-      <select bind:value={mode} aria-label="Ausgabe-Modus">
+  <PdfPreview {letter} missing={previewMissing} hint="Absender, Empfänger und Betreff angeben – dann erscheint hier der Brief.">
+    {#snippet toolbar()}
+      <select bind:value={d.mode} aria-label="Ausgabe-Modus">
         <option value="flat">Flach (Versand)</option>
         <option value="source">Mit Quelldaten (Archiv)</option>
       </select>
-      <button class="primary" disabled={missing.length > 0 || downloading} onclick={doDownload}>PDF herunterladen</button>
-    </div>
-    {#if previewError}<pre class="error perr">{previewError}</pre>{/if}
-    {#if previewURL && !missing.length}
-      <iframe title="PDF-Vorschau" src={previewURL}></iframe>
-    {:else}
-      <div class="placeholder">
-        <div>
-          <p><strong>Vorschau</strong></p>
-          <p class="muted small">Absender, Empfänger und Betreff angeben – dann erscheint hier der Brief.</p>
-        </div>
-      </div>
-    {/if}
-  </section>
+      <button class="primary" disabled={missing.length > 0 || downloading} title={missing.length ? "Es fehlt: " + missing.join(", ") : ""} onclick={doDownload}>PDF herunterladen</button>
+    {/snippet}
+  </PdfPreview>
 </div>
 
 {#if offerSave}
@@ -304,6 +278,9 @@
         </div>
       {/each}
     {/if}
+    {#if tpl}
+      <label class="check mt"><input type="checkbox" checked={offerSave.contact.preferred_template_id === tpl.id} onchange={(e) => (offerSave.contact.preferred_template_id = e.target.checked ? tpl.id : null)} /> Vorlage „{tpl.name}“ für diesen Empfänger merken</label>
+    {/if}
     {#snippet footer()}
       <button onclick={() => (offerSave = null)}>Nicht speichern</button>
       <button class="primary" onclick={saveRecipient}>{offerSave.dups.length ? "Trotzdem neu anlegen" : "Übernehmen"}</button>
@@ -316,17 +293,17 @@
   .form { overflow: auto; padding: 1.25rem; border-right: 1px solid var(--line); }
   .form h3:first-of-type { margin-top: .5rem; }
   .mt { margin-top: .6rem; }
-  .subject { font-weight: 600; }
+  .form :global(.subject) { font-weight: 600; }
   .row { display: flex; gap: 1.25rem; flex-wrap: wrap; }
-  .preview { display: flex; flex-direction: column; min-height: 0; background: var(--soft); }
-  .pbar { display: flex; gap: .5rem; align-items: center; padding: .6rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); }
-  .pbar select { width: auto; }
-  iframe { flex: 1; width: 100%; border: 0; background: #888; }
-  .placeholder { flex: 1; display: grid; place-items: center; text-align: center; padding: 2rem; }
-  .perr { margin: .5rem 1rem; }
+  .tiles { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-bottom: .25rem; }
+  .tile { border-radius: 99px; padding: .3rem .85rem; }
+  .tile.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+  .edit { margin-left: .4rem; }
+  .resolved { color: var(--muted); margin-top: .15rem; white-space: pre-line; overflow: hidden; text-overflow: ellipsis; }
+  textarea[readonly], input[readonly] { background: var(--soft); color: var(--muted); }
   .dup { display: flex; justify-content: space-between; gap: 1rem; font-size: .9rem; padding: .3rem 0; }
   @media (max-width: 900px) {
     .letter { grid-template-columns: 1fr; height: auto; }
-    .preview { height: 80vh; }
+    .letter :global(.preview) { height: 80vh; }
   }
 </style>

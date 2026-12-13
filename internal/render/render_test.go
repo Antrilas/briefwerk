@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,9 @@ func newTestRenderer(t *testing.T) *Renderer {
 func sample(form string) letter.Letter {
 	l := letter.Sample()
 	l.Layout.Form = form
+	if f, ok := strings.CutSuffix(form, "-line"); ok {
+		l.Layout.Form, l.Layout.RefStyle = f, "line"
+	}
 	l.Normalize(time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC))
 	return l
 }
@@ -56,6 +60,16 @@ func TestLayoutGeometry(t *testing.T) {
 			"fold-mark-1":   {4, 87},
 			"fold-mark-2":   {4, 192},
 			"punch-mark":    {4, 148.5},
+		},
+		// Bezugszeichenzeile: 98,46 bzw. 80,46 mm, Betreff zwei Leerzeilen
+		// unter der Zeile mit den Angaben
+		"B-line": {
+			"ref-line": {25, 98.46},
+			"subject":  {25, 98.46 + 4*12*25.4/72},
+		},
+		"A-line": {
+			"ref-line": {25, 80.46},
+			"subject":  {25, 80.46 + 4*12*25.4/72},
 		},
 	}
 	for form, want := range cases {

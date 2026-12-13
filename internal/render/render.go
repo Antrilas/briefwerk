@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -49,7 +50,39 @@ func (m Mode) pdfStandard() string {
 	return "a-2u"
 }
 
-const defaultLayout = "din5008"
+// DefaultLayout ist das eingebaute DIN-5008-Layout.
+const DefaultLayout = "din5008"
+
+var layoutName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,40}$`)
+
+const maxLayoutBytes = 50 << 20
+
+// LayoutInfo beschreibt ein verfügbares Layout.
+type LayoutInfo struct {
+	Name    string `json:"name"`
+	Builtin bool   `json:"builtin"`
+}
+
+// Layouts listet das eingebaute und alle eigenen Layouts (Ordner mit main.typ).
+func (r *Renderer) Layouts() []LayoutInfo {
+	out := []LayoutInfo{{Name: DefaultLayout, Builtin: true}}
+	if r.opt.LayoutsDir == "" {
+		return out
+	}
+	entries, err := os.ReadDir(r.opt.LayoutsDir)
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if !e.IsDir() || e.Name() == DefaultLayout || !layoutName.MatchString(e.Name()) {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(r.opt.LayoutsDir, e.Name(), "main.typ")); err == nil && st.Mode().IsRegular() {
+			out = append(out, LayoutInfo{Name: e.Name()})
+		}
+	}
+	return out
+}
 
 type Options struct {
 	Typst       string        // Pfad zur Typst-CLI
@@ -57,6 +90,8 @@ type Options struct {
 	Concurrency int           // gleichzeitige Render-Prozesse (begrenzt Spitzen-RAM)
 	Jobs        int           // Threads je Typst-Prozess
 	Timeout     time.Duration // Abbruch eines einzelnen Render-Vorgangs
+	// LayoutsDir enthält eigene Layouts, je Ordner eine main.typ (optional).
+	LayoutsDir string
 }
 
 type Renderer struct {
@@ -201,12 +236,28 @@ func (r *Renderer) withWorkdir(ctx context.Context, l letter.Letter, mode Mode, 
 	}
 	defer os.RemoveAll(work)
 
-	if err := extract(assets.FS, path.Join("layouts", defaultLayout), filepath.Join(work, "layout")); err != nil {
+	// Das eingebaute Layout liegt immer unter /din5008, damit eigene Layouts
+	// es mit #import "/din5008/lib.typ" nutzen können. Das gewählte Layout
+	// liegt unter /layout.
+	if err := extract(assets.FS, path.Join("layouts", DefaultLayout), filepath.Join(work, DefaultLayout)); err != nil {
+		return err
+	}
+	name := l.Layout.Name
+	if name == "" {
+		name = DefaultLayout
+	}
+	if name == DefaultLayout {
+		err = extract(assets.FS, path.Join("layouts", DefaultLayout), filepath.Join(work, "layout"))
+	} else {
+		err = r.copyLayout(name, filepath.Join(work, "layout"))
+	}
+	if err != nil {
 		return err
 	}
 	for name, data := range l.Files {
 		clean := filepath.Clean(filepath.FromSlash(name))
-		if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") || strings.HasPrefix(clean, "layout") {
+		if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") || strings.HasPrefix(clean, "layout") ||
+			strings.HasPrefix(clean, DefaultLayout) {
 			return fmt.Errorf("unzulässiger Dateiname %q", name)
 		}
 		target := filepath.Join(work, clean)
@@ -263,6 +314,43 @@ func (r *Renderer) run(ctx context.Context, work string, args ...string) ([]byte
 		return nil, fmt.Errorf("Typst starten (%s): %w", r.opt.Typst, err)
 	}
 	return stdout.Bytes(), nil
+}
+
+// copyLayout kopiert ein eigenes Layout (ohne symbolische Links).
+func (r *Renderer) copyLayout(name, dst string) error {
+	if !layoutName.MatchString(name) || r.opt.LayoutsDir == "" {
+		return &Error{Diagnostics: fmt.Sprintf("Layout %q gibt es nicht", name)}
+	}
+	src := filepath.Join(r.opt.LayoutsDir, name)
+	if _, err := os.Stat(filepath.Join(src, "main.typ")); err != nil {
+		return &Error{Diagnostics: fmt.Sprintf("Layout %q gibt es nicht (erwartet: layouts/%s/main.typ)", name, name)}
+	}
+	var total int64
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		target := filepath.Join(dst, rel)
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(target, 0o755)
+		case !d.Type().IsRegular():
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if total += info.Size(); total > maxLayoutBytes {
+			return &Error{Diagnostics: fmt.Sprintf("Layout %q ist größer als %d MiB", name, maxLayoutBytes>>20)}
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
 }
 
 func extract(src fs.FS, root, dst string) error {

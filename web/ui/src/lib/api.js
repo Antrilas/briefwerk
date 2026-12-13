@@ -46,7 +46,11 @@ export async function renderLetter(letter, mode = "flat") {
     throw new Error(data.error);
   }
   const m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
-  return { blob: await res.blob(), filename: m ? m[1] : "brief.pdf" };
+  let warnings = [];
+  try {
+    warnings = JSON.parse(decodeURIComponent(res.headers.get("X-Briefwerk-Warnings") || "[]"));
+  } catch {}
+  return { blob: await res.blob(), filename: m ? m[1] : "brief.pdf", warnings };
 }
 
 export function download(blob, filename) {
@@ -56,6 +60,13 @@ export function download(blob, filename) {
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** Lädt eine Datei hoch (multipart, Feld "file"). */
+export async function uploadFile(path, file) {
+  const fd = new FormData();
+  fd.append("file", file);
+  return api.post(path, fd);
 }
 
 export function debounce(fn, ms) {

@@ -15,12 +15,14 @@
     header-height: 27mm,
     address-top: 27mm,
     info-top: 32mm,
+    ref-line: 80.46mm,
     fold-marks: (87mm, 192mm),
   ),
   B: (
     header-height: 45mm,
     address-top: 45mm,
     info-top: 50mm,
+    ref-line: 98.46mm,
     fold-marks: (105mm, 210mm),
   ),
 )
@@ -140,6 +142,24 @@
   info-grid(data)
 }))
 
+// Bezugszeichenzeile (DIN 5008): Leitwörter klein, darunter die Angaben,
+// Spalten an den Fluchtpunkten 25 / 75,8 / 126,6 / 177,4 mm; Datum ganz rechts.
+#let ref-tab = 50.8mm
+#let ref-line-block(data, geo) = {
+  let items = data.at("info", default: ()).filter(i => i.at("value", default: "") != "")
+  let cols = items.slice(0, calc.min(3, items.len()))
+  place(top + left, dx: page-left, dy: geo.ref-line, {
+    probe("ref-line")
+    for (i, it) in cols.enumerate() + ((3, (label: "Datum", value: data.date)),) {
+      place(top + left, dx: i * ref-tab, box(width: ref-tab - 2mm, {
+        small(text(fill: luma(35%), it.label))
+        linebreak()
+        text(size: 10pt, it.value)
+      }))
+    }
+  })
+}
+
 #let marks(geo) = {
   let stroke = 0.3pt + luma(45%)
   for y in geo.fold-marks {
@@ -170,6 +190,7 @@
   let form = layout.at("form", default: "B")
   let geo = geometry.at(form)
   let show-marks = layout.at("marks", default: true)
+  let ref-line = layout.at("ref-style", default: "block") == "line"
   let font-size = 11pt
   let out = data.at("output", default: (:))
   let flat = out.at("flat", default: true)
@@ -228,7 +249,7 @@
       if counter(page).get().first() == 1 {
         header-block(data.sender, geo)
         address-block(data, geo)
-        info-block(data, geo)
+        if ref-line { ref-line-block(data, geo) } else { info-block(data, geo) }
         if show-marks { marks(geo) }
       }
     },
@@ -253,7 +274,11 @@
   // Beginn des Brieftextes: zwei Leerzeilen unter Anschriftfeld bzw. Infoblock
   context {
     let address-end = geo.address-top + note-zone-height + address-zone-height
-    let info-end = geo.info-top + measure(box(width: info-width, info-grid(data))).height
+    let info-end = if ref-line {
+      geo.ref-line + 2 * line-height
+    } else {
+      geo.info-top + measure(box(width: info-width, info-grid(data))).height
+    }
     let start = calc.max(address-end.to-absolute(), info-end.to-absolute()) + 2 * line-height
     v(start - follow-top)
   }

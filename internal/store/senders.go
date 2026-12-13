@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"briefwerk/internal/placeholder"
 )
 
 // SenderProfile ist ein Absender mit Briefkopf, Fußzeile und Unterschrift.
@@ -28,6 +30,24 @@ type SenderProfile struct {
 	IsDefault        bool       `json:"is_default"`
 	CreatedAt        string     `json:"created_at,omitempty"`
 	UpdatedAt        string     `json:"updated_at,omitempty"`
+	// Placeholders: Werte für {{absender.…}} (berechnet, wird nicht gespeichert).
+	Placeholders map[string]string `json:"placeholders,omitempty"`
+}
+
+// placeholders berechnet die Werte für {{absender.…}}.
+func (p *SenderProfile) placeholders() map[string]string {
+	return placeholder.With(nil, "absender", map[string]string{
+		"name":            p.Name,
+		"zusatz":          p.Tagline,
+		"profil":          p.Label,
+		"ansprechpartner": p.ContactPerson,
+		"telefon":         p.Phone,
+		"email":           p.Email,
+		"web":             p.Website,
+		"unterzeichner":   p.SignatureName,
+		"funktion":        p.SignatureTitle,
+		"firma":           p.SignatureCompany,
+	})
 }
 
 func (p *SenderProfile) normalize() error {
@@ -81,6 +101,7 @@ func scanSender(row interface{ Scan(...any) error }) (SenderProfile, error) {
 	if p.Footer == nil {
 		p.Footer = [][]string{}
 	}
+	p.Placeholders = p.placeholders()
 	return p, err
 }
 

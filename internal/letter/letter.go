@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"briefwerk/internal/placeholder"
 )
 
 // Grenzen nach DIN 5008.
 const (
 	MaxAddressLines = 6 // Anschriftzone
 	MaxNoteLines    = 3 // Zusatz- und Vermerkzone (neben der Rücksendeangabe)
+	MaxRefLineItems = 3 // Bezugszeichenzeile: drei Spalten + Datum
 )
 
 type Letter struct {
@@ -29,15 +32,28 @@ type Letter struct {
 	Signature  Signature  `json:"signature"`
 	Enclosures []string   `json:"enclosures"`
 	Copies     []string   `json:"copies"`
+	// Vars sind die Werte für Platzhalter wie {{empfaenger.anrede}}. Sie
+	// werden in Normalize eingesetzt und danach verworfen.
+	Vars map[string]string `json:"vars,omitempty"`
+	// TemplateID: Vorlage, mit der der Brief erstellt wurde (nur zur Information).
+	TemplateID *int64 `json:"template-id,omitempty"`
 	// Output wird vom Renderer gesetzt, nicht vom Aufrufer.
 	Output Output `json:"output"`
+	// Warnings sind Hinweise aus Normalize (z. B. leere Platzhalter).
+	Warnings []string `json:"-"`
+	// unknown: unbekannte Platzhalter (Fehler in Validate)
+	unknown []string
 	// Files sind zusätzliche Dateien im Render-Verzeichnis (Logo, Unterschrift),
 	// Schlüssel relativ zur Wurzel, z. B. "assets/logo.png". Vom Server gesetzt.
 	Files map[string][]byte `json:"-"`
 }
 
 type Layout struct {
-	Form            string `json:"form"` // "A" oder "B"
+	// Name des Layouts: "din5008" (eingebaut) oder ein Ordner unter /data/layouts.
+	Name string `json:"name,omitempty"`
+	Form string `json:"form"` // "A" oder "B"
+	// RefStyle: "block" = Infoblock rechts, "line" = Bezugszeichenzeile.
+	RefStyle        string `json:"ref-style,omitempty"`
 	Marks           *bool  `json:"marks,omitempty"`
 	FooterEveryPage bool   `json:"footer-every-page"`
 }
@@ -109,6 +125,14 @@ func (l *Letter) Normalize(now time.Time) {
 	if strings.TrimSpace(l.Date) == "" {
 		l.Date = now.Format("02.01.2006")
 	}
+	l.Layout.Name = strings.ToLower(strings.TrimSpace(l.Layout.Name))
+	if l.Layout.Name == "" {
+		l.Layout.Name = "din5008"
+	}
+	if l.Layout.RefStyle == "" {
+		l.Layout.RefStyle = "block"
+	}
+	l.expandPlaceholders(now)
 	l.Recipient.Lines = compact(l.Recipient.Lines)
 	l.Recipient.Notes = compact(l.Recipient.Notes)
 	l.Enclosures = compact(l.Enclosures)
@@ -150,7 +174,55 @@ func (l *Letter) Validate() error {
 	if len(l.Sender.Footer) > 4 {
 		errs = append(errs, errors.New("höchstens 4 Spalten in der Fußzeile"))
 	}
+	switch l.Layout.RefStyle {
+	case "block":
+	case "line":
+		if len(l.Info) > MaxRefLineItems {
+			errs = append(errs, fmt.Errorf("Bezugszeichenzeile: höchstens %d Angaben neben dem Datum", MaxRefLineItems))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("Bezugszeichen-Stil %q unbekannt (erlaubt: block, line)", l.Layout.RefStyle))
+	}
+	if len(l.unknown) > 0 {
+		errs = append(errs, fmt.Errorf("unbekannte Platzhalter: %s", strings.Join(l.unknown, ", ")))
+	}
 	return errors.Join(errs...)
+}
+
+// expandPlaceholders setzt Platzhalter in alle Textbausteine ein.
+func (l *Letter) expandPlaceholders(now time.Time) {
+	vars := map[string]string{}
+	for k, v := range l.Vars {
+		vars[placeholder.Key(k)] = v
+	}
+	vars["heute"] = now.Format("02.01.2006")
+	vars["jahr"] = now.Format("2006")
+	vars["datum"] = l.Date
+	var r placeholder.Result
+	x := func(s *string) { *s = r.Expand(*s, vars) }
+	xs := func(ss []string) {
+		for i := range ss {
+			x(&ss[i])
+		}
+	}
+	x(&l.Subject)
+	x(&l.Salutation)
+	x(&l.Body)
+	x(&l.Closing)
+	x(&l.Signature.Name)
+	x(&l.Signature.Title)
+	x(&l.Signature.Company)
+	xs(l.Recipient.Notes)
+	xs(l.Enclosures)
+	xs(l.Copies)
+	for i := range l.Info {
+		x(&l.Info[i].Value)
+	}
+	l.Vars = nil
+	l.unknown = r.Unknown
+	for _, e := range r.Empty {
+		l.Warnings = append(l.Warnings, e+" ist für diesen Brief leer")
+	}
 }
 
 func compact(in []string) []string {

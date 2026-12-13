@@ -34,10 +34,12 @@ type Contact struct {
 	Notes        string            `json:"notes"`
 	Tags         []string          `json:"tags"`
 	Fields       map[string]string `json:"fields"`
-	UseCount     int               `json:"use_count"`
-	LastUsedAt   *string           `json:"last_used_at"`
-	CreatedAt    string            `json:"created_at,omitempty"`
-	UpdatedAt    string            `json:"updated_at,omitempty"`
+	// PreferredTemplateID: Vorlage, die bei diesem Empfänger vorgeschlagen wird.
+	PreferredTemplateID *int64  `json:"preferred_template_id"`
+	UseCount            int     `json:"use_count"`
+	LastUsedAt          *string `json:"last_used_at"`
+	CreatedAt           string  `json:"created_at,omitempty"`
+	UpdatedAt           string  `json:"updated_at,omitempty"`
 }
 
 // Normalize trimmt alle Felder und vereinheitlicht Anrede, Tags und Land.

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"runtime/debug"
 	"strings"
@@ -37,6 +38,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/render", s.render)
 	s.routesContacts(mux)
 	s.routesSenders(mux)
+	s.routesTemplates(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("unbekannter API-Pfad"))
 	})
@@ -136,6 +138,11 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request) {
 	disposition := "inline"
 	if r.URL.Query().Get("download") == "1" {
 		disposition = "attachment"
+	}
+	if len(l.Warnings) > 0 {
+		// Hinweise (z. B. leere Platzhalter) für die Oberfläche, URL-kodiert
+		warn, _ := json.Marshal(l.Warnings)
+		w.Header().Set("X-Briefwerk-Warnings", url.PathEscape(string(warn)))
 	}
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", disposition+`; filename="`+FileName(l)+`"`)

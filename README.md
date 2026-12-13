@@ -6,13 +6,25 @@ Briefwerk setzt Geschäfts- und Privatbriefe nach **DIN 5008** (Form A und B) mi
 [Typst](https://typst.app). Brieftexte werden in **Markdown** geschrieben, das
 Ergebnis ist ein archivtaugliches **PDF/A**.
 
-> **Status:** Phase 2. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch und
-> Brief-Editor mit Live-Vorschau stehen; Vorlagen, Archiv und Serienbrief folgen.
+> **Status:** Phase 3. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen
+> und Brief-Editor mit Live-Vorschau stehen; Archiv und Serienbrief folgen.
 
 ## Merkmale
 
-- **Brief-Editor mit Live-Vorschau:** Absender wählen, Empfänger aus dem Adressbuch
-  suchen oder neu eingeben, Text in Markdown. Der Entwurf bleibt im Browser erhalten.
+- **Brief-Editor mit Live-Vorschau:** Vorlage wählen, Empfänger aus dem Adressbuch
+  suchen oder neu eingeben, Text in Markdown mit Formatierungsleiste (fett, kursiv,
+  Listen, Tabellen). Der Entwurf bleibt im Browser erhalten.
+- **Vorlagen** (z. B. Privat, Geschäftlich 1, 2, …)
+  - je Baustein (Vermerk, Bezugszeichen, Betreff, Anrede, Text, Gruß, Anlagen, Verteiler):
+    sichtbar, Pflicht, gesperrt, Standardwert und eigene Bezeichnung
+  - eigene Felder im Infoblock, z. B. „Kundennummer“
+  - Absender, Form A/B, Infoblock oder Bezugszeichenzeile, Falzmarken und
+    Standard-Ausgabemodus je Vorlage
+  - Wechsel der Vorlage behält eingegebene Inhalte; Kontakte können eine bevorzugte
+    Vorlage haben
+  - Export und Import als JSON-Datei
+- **Platzhalter** wie `{{heute}}`, `{{empfaenger.anrede}}`, `{{absender.name}}` oder
+  `{{empfaenger.kundennummer}}` (eigenes Kontaktfeld) in allen Textbausteinen
 - **Absenderprofile:** mehrere Profile (z. B. privat, Firma) mit Briefkopf, Logo,
   Rücksendeangabe, Kontaktdaten für den Infoblock, Fußzeile und Unterschrift (auch als Bild).
 - **Adressbuch**
@@ -24,7 +36,7 @@ Ergebnis ist ein archivtaugliches **PDF/A**.
   - Tags, eigene Felder (z. B. Kundennummer), Import und Export als vCard und CSV
 
 - **DIN 5008 Form A und B:** Anschriftfeld mit Zusatz- und Vermerkzone,
-  Informationsblock, Falz- und Lochmarken, Seitenzählung „Seite x von y“.
+  Informationsblock oder Bezugszeichenzeile, Falz- und Lochmarken, Seitenzählung „Seite x von y“.
   Die Positionen werden bei jedem Build automatisch nachgemessen.
 - **Markdown im Brieftext:** fett, kursiv, Listen, Tabellen, Zwischenüberschriften,
   Seitenumbruch mit `<pagebreak>`. Deutsche Anführungszeichen („…“) entstehen automatisch.
@@ -73,10 +85,27 @@ Alles Veränderliche liegt im Volume `/data`:
 |---|---|
 | `briefwerk.db` | SQLite-Datenbank |
 | `.cache/` | entpackte Schriften und Arbeitsordner; kann gelöscht werden |
+| `layouts/` | optional: eigene Layouts (siehe unten) |
 
 Die Datenbank enthält Adressbuch, Absenderprofile samt Logos und Unterschriften.
 Für ein Backup genügt eine Kopie von `data/`. Das Adressbuch lässt sich zusätzlich
 jederzeit als vCard oder CSV exportieren.
+
+### Eigene Layouts
+
+Wer das Aussehen ändern will, legt unter `data/layouts/<name>/main.typ` ein eigenes
+Typst-Layout an (Name: Kleinbuchstaben, Ziffern, `-`, `_`). Es erscheint dann in
+der Vorlagen-Verwaltung zur Auswahl. Die Briefdaten stehen in `/letter.json`; das
+eingebaute Layout liegt unter `/din5008/` und kann wiederverwendet werden:
+
+```typ
+#import "/din5008/lib.typ": letter
+#set text(font: "Source Sans 3", fill: rgb("#1f2a44"))
+#letter(json("/letter.json"))
+```
+
+Weitere Dateien (Bilder, Schriften als Grafik o. Ä.) im selben Ordner sind unter
+`/layout/…` erreichbar.
 
 ### Image-Tags
 

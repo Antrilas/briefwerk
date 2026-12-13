@@ -135,6 +135,7 @@ func newRenderer(cfg config) (*render.Renderer, error) {
 		CacheDir:    filepath.Join(cfg.DataDir, ".cache"),
 		Concurrency: cfg.Concurrency,
 		Jobs:        cfg.Jobs,
+		LayoutsDir:  filepath.Join(cfg.DataDir, "layouts"),
 	})
 }
 

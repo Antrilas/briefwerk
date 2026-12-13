@@ -13,15 +13,15 @@ import (
 var ErrNotFound = errors.New("nicht gefunden")
 
 const contactCols = `id, salutation, title, first_name, last_name, company, department, address_extra,
-	street, postcode, city, country, email, phone, notes, tags, fields, use_count, last_used_at,
-	created_at, updated_at`
+	street, postcode, city, country, email, phone, notes, tags, fields, preferred_template_id, use_count,
+	last_used_at, created_at, updated_at`
 
 func scanContact(row interface{ Scan(...any) error }) (contact.Contact, error) {
 	var c contact.Contact
 	var tags, fields string
 	err := row.Scan(&c.ID, &c.Salutation, &c.Title, &c.FirstName, &c.LastName, &c.Company,
 		&c.Department, &c.AddressExtra, &c.Street, &c.Postcode, &c.City, &c.Country, &c.Email,
-		&c.Phone, &c.Notes, &tags, &fields, &c.UseCount, &c.LastUsedAt, &c.CreatedAt, &c.UpdatedAt)
+		&c.Phone, &c.Notes, &tags, &fields, &c.PreferredTemplateID, &c.UseCount, &c.LastUsedAt, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -95,11 +95,12 @@ func (s *Store) SaveContact(ctx context.Context, c *contact.Contact) error {
 	fields, _ := json.Marshal(c.Fields)
 	vals := []any{c.Salutation, c.Title, c.FirstName, c.LastName, c.Company, c.Department,
 		c.AddressExtra, c.Street, c.Postcode, c.City, c.Country, c.Email, c.Phone, c.Notes,
-		string(tags), string(fields), c.SearchText(), c.DedupeKey()}
+		string(tags), string(fields), c.PreferredTemplateID, c.SearchText(), c.DedupeKey()}
 	if c.ID == 0 {
 		res, err := s.DB.ExecContext(ctx, `INSERT INTO contacts (salutation, title, first_name, last_name,
 			company, department, address_extra, street, postcode, city, country, email, phone, notes,
-			tags, fields, search, dedupe_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, vals...)
+			tags, fields, preferred_template_id, search, dedupe_key)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, vals...)
 		if err != nil {
 			return err
 		}
@@ -107,7 +108,7 @@ func (s *Store) SaveContact(ctx context.Context, c *contact.Contact) error {
 	} else {
 		res, err := s.DB.ExecContext(ctx, `UPDATE contacts SET salutation=?, title=?, first_name=?,
 			last_name=?, company=?, department=?, address_extra=?, street=?, postcode=?, city=?,
-			country=?, email=?, phone=?, notes=?, tags=?, fields=?, search=?, dedupe_key=?,
+			country=?, email=?, phone=?, notes=?, tags=?, fields=?, preferred_template_id=?, search=?, dedupe_key=?,
 			updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?`, append(vals, c.ID)...)
 		if err != nil {
 			return err

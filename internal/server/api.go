@@ -22,10 +22,12 @@ type contactView struct {
 	DisplayName      string   `json:"display_name"`
 	AddressLines     []string `json:"address_lines"`
 	LetterSalutation string   `json:"letter_salutation"`
+	// Placeholders: Werte für {{empfaenger.…}}
+	Placeholders map[string]string `json:"placeholders"`
 }
 
 func view(c contact.Contact) contactView {
-	return contactView{c, c.DisplayName(), c.AddressLines(), c.LetterSalutation()}
+	return contactView{c, c.DisplayName(), c.AddressLines(), c.LetterSalutation(), c.Placeholders()}
 }
 
 func views(cs []contact.Contact) []contactView {

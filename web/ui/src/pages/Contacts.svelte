@@ -14,11 +14,12 @@
   let dups = $state([]);
   let saving = $state(false);
   let fileInput;
+  let templates = $state([]);
 
   const empty = () => ({
     salutation: "", title: "", first_name: "", last_name: "", company: "", department: "",
     address_extra: "", street: "", postcode: "", city: "", country: "", email: "", phone: "",
-    notes: "", tags: [], fields: {},
+    notes: "", tags: [], fields: {}, preferred_template_id: null,
   });
 
   async function load() {
@@ -32,7 +33,10 @@
     }
   }
   const search = debounce(load, 200);
-  onMount(load);
+  onMount(() => {
+    load();
+    api.get("templates").then((t) => (templates = t)).catch(() => {});
+  });
 
   function open(c) {
     editing = structuredClone($state.snapshot(c ?? empty()));
@@ -143,6 +147,15 @@
 {#if editing}
   <Modal title={editing.id ? "Kontakt bearbeiten" : "Neuer Kontakt"} onclose={() => (editing = null)} wide>
     <ContactFields bind:contact={editing} />
+    {#if templates.length > 1}
+      <div class="pref">
+        <label for="c-tpl">Bevorzugte Vorlage für Briefe an diesen Kontakt</label>
+        <select id="c-tpl" bind:value={editing.preferred_template_id}>
+          <option value={null}>– keine –</option>
+          {#each templates as t}<option value={t.id}>{t.name}</option>{/each}
+        </select>
+      </div>
+    {/if}
     {#if dups.length}
       <div class="card dupwarn">
         <strong>Ähnlicher Eintrag vorhanden:</strong>
@@ -165,6 +178,7 @@
 {/if}
 
 <style>
+  .pref { margin-top: .75rem; max-width: 360px; }
   .grow { flex: 1; }
   .tags { margin-bottom: 1rem; }
   .tags .tag { cursor: pointer; font: inherit; font-size: .8rem; padding: .15rem .6rem; }
