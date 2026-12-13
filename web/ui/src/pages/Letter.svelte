@@ -4,6 +4,7 @@
   import { toast, toastError } from "../lib/toast.svelte.js";
   import RecipientPicker from "../components/RecipientPicker.svelte";
   import Modal from "../components/Modal.svelte";
+  import MarkdownEditor from "../components/MarkdownEditor.svelte";
 
   const DRAFT_KEY = "briefwerk.entwurf";
   const today = () => new Date().toISOString().slice(0, 10);
@@ -248,8 +249,8 @@
         <input id="l-sal" bind:value={d.salutation} oninput={() => (d.salutationTouched = true)} />
       </div>
       <div>
-        <label for="l-body">Text (Markdown: **fett**, *kursiv*, - Liste, | Tabelle |, &lt;pagebreak&gt;)</label>
-        <textarea id="l-body" class="mono" rows="16" bind:value={d.body}></textarea>
+        <label for="l-body">Text</label>
+        <MarkdownEditor id="l-body" label="Brieftext" bind:value={d.body} />
       </div>
       <div class="grid g2">
         <div><label for="l-close">Grußformel</label><input id="l-close" bind:value={d.closing} /></div>
