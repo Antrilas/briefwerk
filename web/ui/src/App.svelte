@@ -6,12 +6,14 @@
   import Contacts from "./pages/Contacts.svelte";
   import Senders from "./pages/Senders.svelte";
   import Templates from "./pages/Templates.svelte";
+  import Archive from "./pages/Archive.svelte";
 
   const pages = [
     { path: "brief", label: "Brief", component: Letter },
     { path: "adressbuch", label: "Adressbuch", component: Contacts },
     { path: "absender", label: "Absender", component: Senders },
     { path: "vorlagen", label: "Vorlagen", component: Templates },
+    { path: "archiv", label: "Archiv", component: Archive },
   ];
 
   let route = $state(currentRoute());

@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"briefwerk/assets"
@@ -98,6 +99,8 @@ type Renderer struct {
 	opt       Options
 	assetsDir string
 	sem       chan struct{}
+	verMu     sync.Mutex
+	version   string
 }
 
 // New entpackt Schriften und Pakete in das Cache-Verzeichnis.
@@ -133,11 +136,22 @@ func New(opt Options) (*Renderer, error) {
 	return r, nil
 }
 
-// TypstVersion fragt die Version der Typst-CLI ab.
+// TypstVersion fragt die Version der Typst-CLI ab (einmal, dann zwischengespeichert).
 func (r *Renderer) TypstVersion(ctx context.Context) (string, error) {
+	r.verMu.Lock()
+	defer r.verMu.Unlock()
+	if r.version != "" {
+		return r.version, nil
+	}
 	out, err := exec.CommandContext(ctx, r.opt.Typst, "--version").Output()
-	return strings.TrimSpace(string(out)), err
+	if err == nil {
+		r.version = strings.TrimSpace(string(out))
+	}
+	return r.version, err
 }
+
+// PDFA nennt die PDF/A-Stufe eines Modus.
+func (m Mode) PDFA() string { return m.pdfStandard() }
 
 // Error enthält die Typst-Diagnose für den Nutzer.
 type Error struct{ Diagnostics string }
@@ -313,7 +327,7 @@ func (r *Renderer) withWorkdir(ctx context.Context, l letter.Letter, mode Mode, 
 		return err
 	}
 	if mode == ModeSource {
-		src, err := json.MarshalIndent(sourceDoc{Format: "briefwerk-letter", Version: 1, Letter: l}, "", "  ")
+		src, err := json.MarshalIndent(sourceDoc{Format: SourceFormat, Version: 1, Letter: l, Editor: l.Draft}, "", "  ")
 		if err != nil {
 			return err
 		}
@@ -329,6 +343,9 @@ type sourceDoc struct {
 	Format  string        `json:"format"`
 	Version int           `json:"version"`
 	Letter  letter.Letter `json:"letter"`
+	// Editor: Entwurf der Oberfläche, damit der Brief vollständig
+	// wiederhergestellt werden kann (nur Daten dieses Briefes).
+	Editor json.RawMessage `json:"editor,omitempty"`
 }
 
 func (r *Renderer) run(ctx context.Context, work string, args ...string) ([]byte, error) {

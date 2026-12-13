@@ -6,8 +6,8 @@ Briefwerk setzt Geschäfts- und Privatbriefe nach **DIN 5008** (Form A und B) mi
 [Typst](https://typst.app). Brieftexte werden in **Markdown** geschrieben, das
 Ergebnis ist ein archivtaugliches **PDF/A**.
 
-> **Status:** Phase 4. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen
-> und Brief-Editor mit Live-Vorschau stehen; Archiv und Serienbrief folgen.
+> **Status:** Phase 5. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen,
+> Brief-Editor mit Live-Vorschau und Archiv stehen; der Serienbrief folgt.
 
 ## Merkmale
 
@@ -43,11 +43,18 @@ Ergebnis ist ein archivtaugliches **PDF/A**.
   Die Positionen werden bei jedem Build automatisch nachgemessen.
 - **Markdown im Brieftext:** fett, kursiv, Listen, Tabellen, Zwischenüberschriften,
   Seitenumbruch mit `<pagebreak>`. Deutsche Anführungszeichen („…“) entstehen automatisch.
-- **Zwei Ausgabe-Modi**
+- **Ausgabe-Modi** (bei jedem Brief wählbar, Vorgabe aus der Vorlage)
   - **Flach (Versand):** PDF/A-2u ohne eingebettete Dateien und ohne Autorenangabe,
     gut zum Verschicken per E-Mail.
   - **Mit Quelldaten (Archiv):** PDF/A-3u mit eingebettetem JSON; der Brief lässt
-    sich daraus später wiederherstellen.
+    sich daraus später wiederherstellen („Brief aus PDF öffnen“ im Archiv).
+  - **Beide:** ein ZIP mit `…-versand.pdf` und `…-archiv.pdf`.
+- **Archiv:** Jeder erzeugte Brief wird mit seinen PDFs, den Briefdaten,
+  SHA-256-Prüfsummen und der Typst-Version abgelegt. Einträge sind unveränderlich
+  (die Datenbank verhindert Änderungen); suchen, ansehen, herunterladen, löschen
+  und als neuen Brief öffnen. Im Adressbuch gibt es je Kontakt „Briefe an diesen
+  Kontakt“. Auch beim flachen PDF behält das Archiv die Briefdaten – nur die
+  verschickte Datei enthält nichts davon.
 - **Wenig RAM:** unter 10 MB im Leerlauf (gemessen im Container). Typst läuft nur während des Renderns
   als kurzer Prozess.
 - **Offline:** Schriften (Source Sans 3) und Typst-Pakete sind im Image enthalten.
@@ -90,7 +97,8 @@ Alles Veränderliche liegt im Volume `/data`:
 | `.cache/` | entpackte Schriften und Arbeitsordner; kann gelöscht werden |
 | `layouts/` | optional: eigene Layouts (siehe unten) |
 
-Die Datenbank enthält Adressbuch, Absenderprofile samt Logos und Unterschriften.
+Die Datenbank enthält Adressbuch, Absenderprofile samt Logos und Unterschriften,
+Vorlagen und das Archiv mit allen erzeugten PDFs (rund 40 KB je PDF).
 Für ein Backup genügt eine Kopie von `data/`. Das Adressbuch lässt sich zusätzlich
 jederzeit als vCard oder CSV exportieren.
 

@@ -168,7 +168,7 @@
             <td><strong>{t.name}</strong>{#if i === 0} <span class="tag">Standard</span>{/if}</td>
             <td>{t.sender_id ? senderName(t.sender_id) : "Standard-Absender"}</td>
             <td>Form {t.form} · {t.ref_style === "line" ? "Bezugszeichenzeile" : "Infoblock"}{t.layout !== "din5008" ? ` · ${t.layout}` : ""}</td>
-            <td>{t.output_mode === "source" ? "Mit Quelldaten" : "Flach"}</td>
+            <td>{({ flat: "Flach", source: "Mit Quelldaten", both: "Beide" })[t.output_mode]}</td>
             <td class="order">
               <button class="link" title="Nach oben" disabled={i === 0} onclick={(e) => { e.stopPropagation(); move(i, -1); }}>▲</button>
               <button class="link" title="Nach unten" disabled={i === templates.length - 1} onclick={(e) => { e.stopPropagation(); move(i, 1); }}>▼</button>
@@ -213,6 +213,7 @@
           <select id="t-mode" bind:value={editing.output_mode}>
             <option value="flat">Flach (Versand, ohne eingebettete Daten)</option>
             <option value="source">Mit Quelldaten (Archiv)</option>
+            <option value="both">Beide (ZIP mit Versand- und Archiv-PDF)</option>
           </select>
         </div>
         <div class="opts">

@@ -39,6 +39,9 @@ type Letter struct {
 	TemplateID *int64 `json:"template-id,omitempty"`
 	// Output wird vom Renderer gesetzt, nicht vom Aufrufer.
 	Output Output `json:"output"`
+	// Draft ist der Entwurf der Oberfläche; er wird im Quell-PDF mit
+	// eingebettet, damit sich der Brief vollständig wiederherstellen lässt.
+	Draft json.RawMessage `json:"-"`
 	// Warnings sind Hinweise aus Normalize (z. B. leere Platzhalter).
 	Warnings []string `json:"-"`
 	// unknown: unbekannte Platzhalter (Fehler in Validate)

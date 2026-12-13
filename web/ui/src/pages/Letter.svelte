@@ -1,17 +1,15 @@
 <script>
   import { onMount } from "svelte";
-  import { api, renderLetter, download, debounce } from "../lib/api.js";
+  import { api, createLetter, download, debounce } from "../lib/api.js";
   import { toast, toastError } from "../lib/toast.svelte.js";
   import {
-    freshDraft, migrateDraft, applyTemplate, buildLetter, missingFields, fieldLabel,
+    DRAFT_KEY, freshDraft, migrateDraft, applyTemplate, buildLetter, missingFields, fieldLabel,
     letterVars, expand, hasPlaceholder,
   } from "../lib/letter.js";
   import RecipientPicker from "../components/RecipientPicker.svelte";
   import Modal from "../components/Modal.svelte";
   import MarkdownEditor from "../components/MarkdownEditor.svelte";
   import PdfPreview from "../components/PdfPreview.svelte";
-
-  const DRAFT_KEY = "briefwerk.entwurf";
 
   function loadDraft() {
     try {
@@ -109,10 +107,12 @@
   async function doDownload() {
     downloading = true;
     try {
-      const { blob, filename, warnings } = await renderLetter(letter, d.mode);
-      download(blob, filename);
-      toast((d.mode === "flat" ? "PDF (flach) erzeugt" : "PDF mit Quelldaten erzeugt") + (warnings.length ? "\n" + warnings.join("\n") : ""));
       const r = d.recipient;
+      const contactId = r?.fromBook ? (r.contact.id ?? null) : null;
+      const { blob, filename, warnings, archiveId } = await createLetter(letter, $state.snapshot(d), d.mode, contactId);
+      download(blob, filename);
+      const what = { flat: "PDF (flach)", source: "PDF mit Quelldaten", both: "Beide PDFs (ZIP)" }[d.mode];
+      toast(`${what} erzeugt und im Archiv abgelegt (Nr. ${archiveId})` + (warnings.length ? "\n" + warnings.join("\n") : ""));
       if (r?.fromBook && r.contact.id) {
         api.post(`contacts/${r.contact.id}/used`).catch(() => {});
       } else if (r && manualPreview) {
@@ -261,8 +261,9 @@
       <select bind:value={d.mode} aria-label="Ausgabe-Modus">
         <option value="flat">Flach (Versand)</option>
         <option value="source">Mit Quelldaten (Archiv)</option>
+        <option value="both">Beide (ZIP)</option>
       </select>
-      <button class="primary" disabled={missing.length > 0 || downloading} title={missing.length ? "Es fehlt: " + missing.join(", ") : ""} onclick={doDownload}>PDF herunterladen</button>
+      <button class="primary" disabled={missing.length > 0 || downloading} title={missing.length ? "Es fehlt: " + missing.join(", ") : ""} onclick={doDownload}>{d.mode === "both" ? "ZIP herunterladen" : "PDF herunterladen"}</button>
     {/snippet}
   </PdfPreview>
 </div>

@@ -41,6 +41,7 @@ func (s *Server) Handler() http.Handler {
 	s.routesContacts(mux)
 	s.routesSenders(mux)
 	s.routesTemplates(mux)
+	s.routesArchive(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("unbekannter API-Pfad"))
 	})
@@ -144,21 +145,7 @@ func (s *Server) readLetter(w http.ResponseWriter, r *http.Request) (letter.Lett
 		writeError(w, http.StatusRequestEntityTooLarge, err)
 		return letter.Letter{}, false
 	}
-	l, err := letter.Parse(body)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return l, false
-	}
-	l.Normalize(time.Now().In(s.Location))
-	if err := l.Validate(); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err)
-		return l, false
-	}
-	if err := s.resolveImages(r, &l); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err)
-		return l, false
-	}
-	return l, true
+	return s.prepareLetter(w, r, body)
 }
 
 // preview liefert die Seiten als SVG: {"pages": ["<svg…", …], "warnings": […]}.

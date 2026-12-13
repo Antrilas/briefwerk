@@ -40,7 +40,7 @@ type Template struct {
 	Marks           bool                   `json:"marks"`
 	FooterEveryPage bool                   `json:"footer_every_page"`
 	RefStyle        string                 `json:"ref_style"`   // block | line
-	OutputMode      string                 `json:"output_mode"` // flat | source
+	OutputMode      string                 `json:"output_mode"` // flat | source | both
 	SenderID        *int64                 `json:"sender_id"`
 	Fields          map[string]FieldConfig `json:"fields"`
 	CustomFields    []CustomField          `json:"custom_fields"`
@@ -136,7 +136,7 @@ func (t *Template) normalize() error {
 	if t.RefStyle != "block" && t.RefStyle != "line" {
 		errs = append(errs, fmt.Errorf("Bezugszeichen-Stil %q unbekannt", t.RefStyle))
 	}
-	if t.OutputMode != "flat" && t.OutputMode != "source" {
+	if t.OutputMode != "flat" && t.OutputMode != "source" && t.OutputMode != "both" {
 		errs = append(errs, fmt.Errorf("Ausgabe-Modus %q unbekannt", t.OutputMode))
 	}
 

@@ -166,6 +166,7 @@
     {/if}
     {#snippet footer()}
       {#if editing.id}<button class="danger" onclick={remove}>Löschen</button>{/if}
+      {#if editing.id}<a class="button" href="#/archiv/kontakt/{editing.id}" onclick={() => (editing = null)}>Briefe an diesen Kontakt</a>{/if}
       <span style="flex:1"></span>
       <button onclick={() => (editing = null)}>Abbrechen</button>
       {#if dups.length}

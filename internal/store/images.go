@@ -67,11 +67,14 @@ func (s *Store) Image(ctx context.Context, id int64) (mime string, data []byte, 
 	return
 }
 
-// deleteUnusedImages entfernt Bilder, auf die kein Absender mehr verweist.
+// deleteUnusedImages entfernt Bilder, auf die weder ein Absender noch ein
+// archivierter Brief verweist.
 func deleteUnusedImages(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM images WHERE id NOT IN (
 		SELECT logo_image_id FROM sender_profiles WHERE logo_image_id IS NOT NULL
-		UNION SELECT signature_image_id FROM sender_profiles WHERE signature_image_id IS NOT NULL)
+		UNION SELECT signature_image_id FROM sender_profiles WHERE signature_image_id IS NOT NULL
+		UNION SELECT logo_image_id FROM archive WHERE logo_image_id IS NOT NULL
+		UNION SELECT signature_image_id FROM archive WHERE signature_image_id IS NOT NULL)
 		AND created_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day')`)
 	return err
 }

@@ -7,6 +7,8 @@ export const FIELD_KEYS = [
   "subject", "salutation", "body", "closing", "enclosures", "copies",
 ];
 
+export const DRAFT_KEY = "briefwerk.entwurf";
+
 export const today = () => new Date().toISOString().slice(0, 10);
 
 export function germanDate(iso) {
@@ -205,4 +207,31 @@ export function buildLetter(d, tpl, sender, recipientView) {
     vars: letterVars(s, recipientView),
     ...(tpl?.id ? { "template-id": tpl.id } : {}),
   };
+}
+
+/**
+ * Macht aus einem archivierten Brief einen neuen Entwurf (Datum: heute) und
+ * öffnet ihn im Brief-Editor. Ohne gespeicherten Entwurf (ältere Quell-PDFs)
+ * werden die Textbausteine aus den Briefdaten übernommen.
+ */
+export function openAsDraft(draft, letter) {
+  let d;
+  if (draft && typeof draft === "object" && draft.fields) {
+    d = migrateDraft(draft);
+  } else {
+    d = freshDraft();
+    const l = letter || {};
+    Object.assign(d.fields, {
+      subject: l.subject ?? "", salutation: l.salutation ?? "", body: l.body ?? "", closing: l.closing ?? "",
+      enclosures: (l.enclosures ?? []).join("\n"), copies: (l.copies ?? []).join("\n"),
+      notes: (l.recipient?.notes ?? []).join("\n"),
+    });
+    d.form = l.layout?.form ?? "B";
+    d.refStyle = l.layout?.["ref-style"] ?? "block";
+    d.templateId = l["template-id"] ?? null;
+  }
+  d.date = today();
+  localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+  location.hash = "#/brief";
+  return !!d.recipient;
 }

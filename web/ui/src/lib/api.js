@@ -53,6 +53,33 @@ export async function renderLetter(letter, mode = "flat") {
   return { blob: await res.blob(), filename: m ? m[1] : "brief.pdf", warnings };
 }
 
+/**
+ * Erzeugt einen Brief, archiviert ihn und liefert die Datei(en):
+ * {blob, filename, warnings, archiveId}. mode: flat | source | both (ZIP).
+ */
+export async function createLetter(letter, draft, mode, contactId = null) {
+  const res = await fetch("api/letters", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ letter, draft, mode, contact_id: contactId }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(data.error);
+  }
+  const m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+  let warnings = [];
+  try {
+    warnings = JSON.parse(decodeURIComponent(res.headers.get("X-Briefwerk-Warnings") || "[]"));
+  } catch {}
+  return {
+    blob: await res.blob(),
+    filename: m ? m[1] : "brief.pdf",
+    warnings,
+    archiveId: Number(res.headers.get("X-Briefwerk-Archive-Id")) || null,
+  };
+}
+
 export function download(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
