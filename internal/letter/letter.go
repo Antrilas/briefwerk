@@ -1,0 +1,171 @@
+// Package letter beschreibt einen Brief so, wie ihn das Typst-Layout erwartet.
+package letter
+
+import (
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Grenzen nach DIN 5008.
+const (
+	MaxAddressLines = 6 // Anschriftzone
+	MaxNoteLines    = 3 // Zusatz- und Vermerkzone (neben der Rücksendeangabe)
+)
+
+type Letter struct {
+	Layout     Layout     `json:"layout"`
+	Sender     Sender     `json:"sender"`
+	Recipient  Recipient  `json:"recipient"`
+	Info       []InfoItem `json:"info"`
+	Date       string     `json:"date"`
+	Subject    string     `json:"subject"`
+	Salutation string     `json:"salutation"`
+	Body       string     `json:"body"`
+	Closing    string     `json:"closing"`
+	Signature  Signature  `json:"signature"`
+	Enclosures []string   `json:"enclosures"`
+	Copies     []string   `json:"copies"`
+	// Output wird vom Renderer gesetzt, nicht vom Aufrufer.
+	Output Output `json:"output"`
+}
+
+type Layout struct {
+	Form            string `json:"form"` // "A" oder "B"
+	Marks           *bool  `json:"marks,omitempty"`
+	FooterEveryPage bool   `json:"footer-every-page"`
+}
+
+type Sender struct {
+	Name       string     `json:"name"`
+	Tagline    string     `json:"tagline"`
+	ReturnLine string     `json:"return-line"`
+	Footer     [][]string `json:"footer"`
+}
+
+type Recipient struct {
+	Notes []string `json:"notes"`
+	Lines []string `json:"lines"`
+}
+
+type InfoItem struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+type Signature struct {
+	Company string `json:"company"`
+	Name    string `json:"name"`
+	Title   string `json:"title"`
+}
+
+type Output struct {
+	Flat         bool `json:"flat"`
+	AttachSource bool `json:"attach-source"`
+}
+
+//go:embed sample.json
+var sampleJSON []byte
+
+// Sample liefert einen vollständigen Beispielbrief.
+func Sample() Letter {
+	var l Letter
+	if err := json.Unmarshal(sampleJSON, &l); err != nil {
+		panic("letter: sample.json ungültig: " + err.Error())
+	}
+	return l
+}
+
+// Parse liest einen Brief aus JSON; unbekannte Felder sind ein Fehler.
+func Parse(data []byte) (Letter, error) {
+	var l Letter
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&l); err != nil {
+		return l, fmt.Errorf("ungültige Briefdaten: %w", err)
+	}
+	return l, nil
+}
+
+// Normalize setzt Standardwerte und entfernt leere Zeilen.
+func (l *Letter) Normalize(now time.Time) {
+	l.Layout.Form = strings.ToUpper(strings.TrimSpace(l.Layout.Form))
+	if l.Layout.Form == "" {
+		l.Layout.Form = "B"
+	}
+	if strings.TrimSpace(l.Date) == "" {
+		l.Date = now.Format("02.01.2006")
+	}
+	l.Recipient.Lines = compact(l.Recipient.Lines)
+	l.Recipient.Notes = compact(l.Recipient.Notes)
+	l.Enclosures = compact(l.Enclosures)
+	l.Copies = compact(l.Copies)
+	for i := range l.Sender.Footer {
+		l.Sender.Footer[i] = compact(l.Sender.Footer[i])
+	}
+	l.Info = slicesFilter(l.Info, func(i InfoItem) bool {
+		return strings.TrimSpace(i.Label) != "" && strings.TrimSpace(i.Value) != ""
+	})
+	// Nil-Slices als leere Arrays ausgeben, damit Typst immer Arrays sieht.
+	l.Info = nonNil(l.Info)
+	l.Enclosures = nonNil(l.Enclosures)
+	l.Copies = nonNil(l.Copies)
+	l.Recipient.Notes = nonNil(l.Recipient.Notes)
+	l.Sender.Footer = nonNil(l.Sender.Footer)
+}
+
+// Validate prüft die DIN-5008-Grenzen. Alle Fehler werden gesammelt.
+func (l *Letter) Validate() error {
+	var errs []error
+	if l.Layout.Form != "A" && l.Layout.Form != "B" {
+		errs = append(errs, fmt.Errorf("Form %q unbekannt (erlaubt: A, B)", l.Layout.Form))
+	}
+	if strings.TrimSpace(l.Sender.Name) == "" {
+		errs = append(errs, errors.New("Absendername fehlt"))
+	}
+	if n := len(l.Recipient.Lines); n == 0 {
+		errs = append(errs, errors.New("Empfängeranschrift fehlt"))
+	} else if n > MaxAddressLines {
+		errs = append(errs, fmt.Errorf("Anschrift hat %d Zeilen, erlaubt sind %d", n, MaxAddressLines))
+	}
+	if n := len(l.Recipient.Notes); n > MaxNoteLines {
+		errs = append(errs, fmt.Errorf("%d Vermerkzeilen, erlaubt sind %d", n, MaxNoteLines))
+	}
+	if strings.TrimSpace(l.Subject) == "" {
+		errs = append(errs, errors.New("Betreff fehlt"))
+	}
+	if len(l.Sender.Footer) > 4 {
+		errs = append(errs, errors.New("höchstens 4 Spalten in der Fußzeile"))
+	}
+	return errors.Join(errs...)
+}
+
+func compact(in []string) []string {
+	out := in[:0:0]
+	for _, s := range in {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func slicesFilter[T any](in []T, keep func(T) bool) []T {
+	var out []T
+	for _, v := range in {
+		if keep(v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}

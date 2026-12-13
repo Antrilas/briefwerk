@@ -1,0 +1,32 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f5f2;
+  --fg: #1d1d1b;
+  --muted: #6b6a66;
+  --line: #d9d6cf;
+  --accent: #1f4e79;
+  --err: #a1261b;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1b1b1a; --fg: #ecebe7; --muted: #a3a19b; --line: #3a3936; --accent: #8db8e0; --err: #f08a7e; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); height: 100vh; display: flex; flex-direction: column; }
+header { display: flex; align-items: baseline; gap: 1rem; padding: .75rem 1.25rem; border-bottom: 1px solid var(--line); }
+header h1 { font-size: 1.15rem; margin: 0; letter-spacing: .02em; }
+#version { color: var(--muted); font-size: .8rem; }
+main { flex: 1; display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); min-height: 0; }
+.editor { display: flex; flex-direction: column; gap: .75rem; padding: 1rem 1.25rem; min-height: 0; }
+.hint { margin: 0; color: var(--muted); font-size: .85rem; }
+textarea { flex: 1; width: 100%; font: 13px/1.45 ui-monospace, "Cascadia Code", Menlo, monospace; padding: .75rem; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; resize: none; }
+.actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+fieldset { border: 1px solid var(--line); border-radius: 6px; padding: .35rem .75rem; display: flex; gap: 1rem; font-size: .85rem; }
+legend { color: var(--muted); font-size: .75rem; padding: 0 .25rem; }
+button { font: inherit; padding: .5rem 1rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
+button#download { background: transparent; color: var(--accent); }
+button:disabled { opacity: .5; cursor: progress; }
+#error { margin: 0; padding: .75rem; border: 1px solid var(--err); color: var(--err); border-radius: 6px; white-space: pre-wrap; font-size: .8rem; max-height: 30vh; overflow: auto; }
+.preview { border-left: 1px solid var(--line); min-height: 0; }
+iframe { width: 100%; height: 100%; border: 0; background: #888; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } .preview { border-left: 0; border-top: 1px solid var(--line); } }

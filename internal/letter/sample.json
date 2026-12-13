@@ -1,0 +1,33 @@
+{
+  "layout": { "form": "B", "marks": true },
+  "sender": {
+    "name": "Erika Mustermann",
+    "tagline": "Musterweg 12 · 12345 Musterstadt",
+    "return-line": "Erika Mustermann · Musterweg 12 · 12345 Musterstadt",
+    "footer": [
+      ["Erika Mustermann", "Musterweg 12", "12345 Musterstadt"],
+      ["Telefon 01234 567890", "erika@example.org", "www.example.org"],
+      ["Musterbank", "IBAN DE00 0000 0000 0000 0000 00", "BIC MUSTDEXXXXX"]
+    ]
+  },
+  "recipient": {
+    "notes": ["Einschreiben"],
+    "lines": ["Muster GmbH", "Frau Dr. Anna Beispiel", "Hauptstraße 1", "54321 Beispielstadt"]
+  },
+  "info": [
+    { "label": "Ihr Zeichen", "value": "AB-123" },
+    { "label": "Ihre Nachricht vom", "value": "01.12.2026" },
+    { "label": "Unser Zeichen", "value": "EM" },
+    { "label": "Telefon", "value": "01234 567890" },
+    { "label": "E-Mail", "value": "erika@example.org" }
+  ],
+  "date": "13.12.2026",
+  "subject": "Kündigung des Vertrags Nr. 4711 zum 31.03.2027",
+  "salutation": "Sehr geehrte Frau Dr. Beispiel,",
+  "body": "hiermit kündige ich den oben genannten Vertrag **fristgerecht** zum *31.03.2027*.\n\nBitte bestätigen Sie mir:\n\n- den Eingang dieser Kündigung,\n- das genaue Vertragsende,\n- die Löschung meiner Daten nach Ablauf der gesetzlichen Fristen.\n\n| Position | Betrag |\n|---|---:|\n| Restguthaben | 12,50 € |\n| Kaution | 100,00 € |\n\nVielen Dank für die bisherige \"Zusammenarbeit\" – ich freue mich auf Ihre Antwort.",
+  "closing": "Mit freundlichen Grüßen",
+  "signature": { "name": "Erika Mustermann" },
+  "enclosures": ["Kopie des Vertrags"],
+  "copies": [],
+  "output": { "flat": true, "attach-source": false }
+}

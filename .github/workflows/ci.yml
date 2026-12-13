@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests und PDF/A-Prüfung
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Typst installieren (Version aus dem Dockerfile)
+        run: |
+          set -eu
+          version=$(sed -n 's/^ARG TYPST_VERSION=//p' Dockerfile)
+          sha=$(sed -n 's/^ARG TYPST_SHA256_AMD64=//p' Dockerfile)
+          curl -fsSL -o /tmp/typst.tar.xz "https://github.com/typst/typst/releases/download/v${version}/typst-x86_64-unknown-linux-musl.tar.xz"
+          echo "$sha  /tmp/typst.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/typst.tar.xz -C /tmp --strip-components=1
+          sudo install -m 0755 /tmp/typst /usr/local/bin/typst
+          typst --version
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test (inkl. DIN-5008-Geometrie)
+        run: go test -count=1 ./...
+
+      - name: Beispielbriefe erzeugen
+        run: |
+          set -eu
+          go build -o /tmp/briefwerk ./cmd/briefwerk
+          mkdir -p out
+          /tmp/briefwerk sample > out/sample.json
+          /tmp/briefwerk render -mode flat   out/sample.json out/brief-B-flach.pdf
+          /tmp/briefwerk render -mode source out/sample.json out/brief-B-archiv.pdf
+          /tmp/briefwerk render -mode flat -form A out/sample.json out/brief-A-flach.pdf
+
+      - name: Ausgabe-Modi prüfen (flach ohne Anhänge, Archiv mit Quelldaten)
+        run: |
+          set -eu
+          python3 scripts/check-pdf.py flat   out/brief-B-flach.pdf
+          python3 scripts/check-pdf.py flat   out/brief-A-flach.pdf
+          python3 scripts/check-pdf.py source out/brief-B-archiv.pdf
+
+      - name: PDF/A-Konformität mit veraPDF prüfen
+        run: |
+          set -u
+          check() {
+            flavour=$1 file=$2
+            result=$(docker run --rm -v "$PWD/out:/data:ro" verapdf/cli:v1.30.4 --flavour "$flavour" --format text "/data/$file")
+            echo "$result"
+            echo "$result" | grep -q '^PASS'
+          }
+          check 2u brief-B-flach.pdf
+          check 2u brief-A-flach.pdf
+          check 3u brief-B-archiv.pdf
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: beispielbriefe
+          path: out/*.pdf
+          retention-days: 14
+
+  image:
+    name: Docker-Image
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=edge,branch=main
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          flavor: |
+            latest=auto
+
+      - name: Image bauen (lokal, für den Smoke-Test)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: briefwerk:test
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke-Test und RAM-Messung
+        run: |
+          set -eu
+          docker run -d --name bw -p 8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges:true briefwerk:test
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8080/api/version
+          curl -fsS http://127.0.0.1:8080/api/sample > sample.json
+          curl -fsS -X POST -H 'Content-Type: application/json' --data @sample.json \
+            'http://127.0.0.1:8080/api/render?mode=flat' -o smoke.pdf
+          head -c 5 smoke.pdf | grep -q '%PDF-'
+          sleep 15
+          echo "### Briefwerk: RAM im Leerlauf" >> "$GITHUB_STEP_SUMMARY"
+          docker stats --no-stream --format 'Leerlauf nach einem Render-Vorgang: **{{.MemUsage}}**' bw | tee -a "$GITHUB_STEP_SUMMARY"
+          docker image ls briefwerk:test --format 'Image-Größe: **{{.Size}}**' | tee -a "$GITHUB_STEP_SUMMARY"
+          docker logs bw
+          docker rm -f bw
+
+      - name: Bei GHCR anmelden
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image veröffentlichen
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          cache-from: type=gha

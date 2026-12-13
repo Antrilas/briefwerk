@@ -1,0 +1,150 @@
+// Package server stellt Weboberfläche und JSON-API bereit.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"briefwerk/internal/letter"
+	"briefwerk/internal/render"
+	"briefwerk/internal/store"
+	"briefwerk/web"
+)
+
+const maxBody = 2 << 20 // 2 MiB
+
+type Server struct {
+	Store    *store.Store
+	Renderer *render.Renderer
+	Version  string
+	Log      *slog.Logger
+	Location *time.Location
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("GET /api/version", s.version)
+	mux.HandleFunc("GET /api/sample", s.sample)
+	mux.HandleFunc("POST /api/render", s.render)
+	mux.Handle("GET /", http.FileServerFS(web.Static()))
+	return s.securityHeaders(mux)
+}
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.Store.Ping(ctx); err != nil {
+		http.Error(w, "db: "+err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	io.WriteString(w, "ok\n")
+}
+
+func (s *Server) version(w http.ResponseWriter, r *http.Request) {
+	typst, err := s.Renderer.TypstVersion(r.Context())
+	if err != nil {
+		typst = "nicht gefunden"
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"briefwerk": s.Version, "typst": typst})
+}
+
+func (s *Server) sample(w http.ResponseWriter, r *http.Request) {
+	l := letter.Sample()
+	l.Date = ""
+	writeJSON(w, http.StatusOK, l)
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request) {
+	mode, err := render.ParseMode(r.URL.Query().Get("mode"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, err)
+		return
+	}
+	l, err := letter.Parse(body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	l.Normalize(time.Now().In(s.Location))
+	if err := l.Validate(); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+
+	start := time.Now()
+	pdf, err := s.Renderer.Render(r.Context(), l, mode)
+	// Speicher des Render-Vorgangs sofort an das System zurückgeben
+	defer debug.FreeOSMemory()
+	if err != nil {
+		var te *render.Error
+		if errors.As(err, &te) {
+			writeError(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+		s.Log.Error("render", "err", err)
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.Log.Info("render", "mode", mode, "bytes", len(pdf), "ms", time.Since(start).Milliseconds())
+
+	disposition := "inline"
+	if r.URL.Query().Get("download") == "1" {
+		disposition = "attachment"
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", disposition+`; filename="`+FileName(l)+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(pdf)
+}
+
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9ÄÖÜäöüß._-]+`)
+
+// FileName bildet einen Dateinamen aus Datum und Betreff.
+func FileName(l letter.Letter) string {
+	date := l.Date
+	if t, err := time.Parse("02.01.2006", l.Date); err == nil {
+		date = t.Format("2006-01-02")
+	}
+	name := unsafeName.ReplaceAllString(date+"_"+l.Subject, "-")
+	name = strings.Trim(name, "-")
+	if r := []rune(name); len(r) > 80 {
+		name = string(r[:80])
+	}
+	// Nur ASCII im einfachen filename-Parameter
+	ascii := strings.NewReplacer("Ä", "Ae", "Ö", "Oe", "Ü", "Ue", "ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss").Replace(name)
+	return ascii + ".pdf"
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, err error) {
+	writeJSON(w, status, map[string]string{"error": err.Error()})
+}

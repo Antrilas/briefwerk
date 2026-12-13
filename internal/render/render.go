@@ -1,0 +1,279 @@
+// Package render erzeugt aus einem Brief ein PDF, indem es die Typst-CLI
+// als kurzlebigen Prozess startet. Im Leerlauf belegt das keinen Speicher.
+package render
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"briefwerk/assets"
+	"briefwerk/internal/letter"
+)
+
+// Mode bestimmt Art und PDF/A-Stufe der Ausgabe.
+type Mode string
+
+const (
+	// ModeFlat: für den Versand. PDF/A-2u, keine eingebetteten Dateien,
+	// minimale Metadaten.
+	ModeFlat Mode = "flat"
+	// ModeSource: für das Archiv. PDF/A-3u mit eingebetteten Quelldaten.
+	ModeSource Mode = "source"
+)
+
+func ParseMode(s string) (Mode, error) {
+	switch Mode(s) {
+	case "", ModeFlat:
+		return ModeFlat, nil
+	case ModeSource:
+		return ModeSource, nil
+	}
+	return "", fmt.Errorf("unbekannter Ausgabe-Modus %q (erlaubt: flat, source)", s)
+}
+
+func (m Mode) pdfStandard() string {
+	if m == ModeSource {
+		return "a-3u"
+	}
+	return "a-2u"
+}
+
+const defaultLayout = "din5008"
+
+type Options struct {
+	Typst       string        // Pfad zur Typst-CLI
+	CacheDir    string        // beschreibbares Verzeichnis für Schriften, Pakete, Arbeitsordner
+	Concurrency int           // gleichzeitige Render-Prozesse (begrenzt Spitzen-RAM)
+	Jobs        int           // Threads je Typst-Prozess
+	Timeout     time.Duration // Abbruch eines einzelnen Render-Vorgangs
+}
+
+type Renderer struct {
+	opt       Options
+	assetsDir string
+	sem       chan struct{}
+}
+
+// New entpackt Schriften und Pakete in das Cache-Verzeichnis.
+func New(opt Options) (*Renderer, error) {
+	if opt.Typst == "" {
+		opt.Typst = "typst"
+	}
+	if opt.Concurrency < 1 {
+		opt.Concurrency = 1
+	}
+	if opt.Jobs < 1 {
+		opt.Jobs = 1
+	}
+	if opt.Timeout <= 0 {
+		opt.Timeout = 60 * time.Second
+	}
+	r := &Renderer{
+		opt:       opt,
+		assetsDir: filepath.Join(opt.CacheDir, "assets"),
+		sem:       make(chan struct{}, opt.Concurrency),
+	}
+	if err := os.RemoveAll(r.assetsDir); err != nil {
+		return nil, err
+	}
+	for _, dir := range []string{"fonts", "packages"} {
+		if err := extract(assets.FS, dir, filepath.Join(r.assetsDir, dir)); err != nil {
+			return nil, fmt.Errorf("assets entpacken: %w", err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(opt.CacheDir, "work"), 0o700); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// TypstVersion fragt die Version der Typst-CLI ab.
+func (r *Renderer) TypstVersion(ctx context.Context) (string, error) {
+	out, err := exec.CommandContext(ctx, r.opt.Typst, "--version").Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// Error enthält die Typst-Diagnose für den Nutzer.
+type Error struct{ Diagnostics string }
+
+func (e *Error) Error() string { return "Typst-Fehler:\n" + e.Diagnostics }
+
+// Render erzeugt das PDF.
+func (r *Renderer) Render(ctx context.Context, l letter.Letter, mode Mode) ([]byte, error) {
+	var pdf []byte
+	err := r.withWorkdir(ctx, l, mode, func(ctx context.Context, work string) error {
+		out := filepath.Join(work, "out.pdf")
+		args := append([]string{"compile"}, r.worldArgs(work)...)
+		args = append(args,
+			"--pdf-standard", mode.pdfStandard(),
+			"--jobs", strconv.Itoa(r.opt.Jobs),
+			filepath.Join(work, "layout", "main.typ"), out,
+		)
+		if _, err := r.run(ctx, work, args...); err != nil {
+			return err
+		}
+		var err error
+		pdf, err = os.ReadFile(out)
+		return err
+	})
+	return pdf, err
+}
+
+// Probe ist ein Messpunkt aus dem Layout (in mm vom linken/oberen Blattrand).
+type Probe struct {
+	Name string  `json:"name"`
+	Page int     `json:"page"`
+	XMM  float64 `json:"x_mm"`
+	YMM  float64 `json:"y_mm"`
+}
+
+// Probes liefert die Positionen der Layout-Messpunkte, z. B. für Tests.
+func (r *Renderer) Probes(ctx context.Context, l letter.Letter) ([]Probe, error) {
+	var probes []Probe
+	err := r.withWorkdir(ctx, l, ModeFlat, func(ctx context.Context, work string) error {
+		args := append([]string{"eval"}, r.worldArgs(work)...)
+		args = append(args,
+			"--in", filepath.Join(work, "layout", "main.typ"),
+			"query(<bw-probe>).map(it => it.value)",
+		)
+		out, err := r.run(ctx, work, args...)
+		if err != nil {
+			return err
+		}
+		var raw []struct {
+			Name string `json:"name"`
+			Page int    `json:"page"`
+			X, Y string
+		}
+		if err := json.Unmarshal(out, &raw); err != nil {
+			return fmt.Errorf("probes lesen: %w (%s)", err, out)
+		}
+		for _, p := range raw {
+			x, err1 := ptToMM(p.X)
+			y, err2 := ptToMM(p.Y)
+			if err := errors.Join(err1, err2); err != nil {
+				return err
+			}
+			probes = append(probes, Probe{Name: p.Name, Page: p.Page, XMM: x, YMM: y})
+		}
+		return nil
+	})
+	return probes, err
+}
+
+func (r *Renderer) worldArgs(work string) []string {
+	return []string{
+		"--root", work,
+		"--font-path", filepath.Join(r.assetsDir, "fonts"),
+		"--ignore-system-fonts",
+		"--ignore-embedded-fonts",
+		"--package-path", filepath.Join(r.assetsDir, "packages"),
+		// leerer Cache: Pakete kommen ausschließlich aus --package-path
+		"--package-cache-path", filepath.Join(work, ".pkgcache"),
+		"--diagnostic-format", "short",
+	}
+}
+
+func (r *Renderer) withWorkdir(ctx context.Context, l letter.Letter, mode Mode, fn func(context.Context, string) error) error {
+	select {
+	case r.sem <- struct{}{}:
+		defer func() { <-r.sem }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.opt.Timeout)
+	defer cancel()
+
+	work, err := os.MkdirTemp(filepath.Join(r.opt.CacheDir, "work"), "r-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+
+	if err := extract(assets.FS, path.Join("layouts", defaultLayout), filepath.Join(work, "layout")); err != nil {
+		return err
+	}
+	l.Output = letter.Output{Flat: mode == ModeFlat, AttachSource: mode == ModeSource}
+	data, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(work, "letter.json"), data, 0o600); err != nil {
+		return err
+	}
+	if mode == ModeSource {
+		src, err := json.MarshalIndent(sourceDoc{Format: "briefwerk-letter", Version: 1, Letter: l}, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(work, "source.json"), src, 0o600); err != nil {
+			return err
+		}
+	}
+	return fn(ctx, work)
+}
+
+// sourceDoc ist das Format der im PDF eingebetteten Quelldaten.
+type sourceDoc struct {
+	Format  string        `json:"format"`
+	Version int           `json:"version"`
+	Letter  letter.Letter `json:"letter"`
+}
+
+func (r *Renderer) run(ctx context.Context, work string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, r.opt.Typst, args...)
+	cmd.Dir = work
+	cmd.Env = []string{"LANG=C.UTF-8", "HOME=" + work}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("Typst abgebrochen: %w", ctx.Err())
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			// Interne Pfade aus der Meldung entfernen
+			msg := strings.ReplaceAll(stderr.String(), work, "")
+			return nil, &Error{Diagnostics: strings.TrimSpace(msg)}
+		}
+		return nil, fmt.Errorf("Typst starten (%s): %w", r.opt.Typst, err)
+	}
+	return stdout.Bytes(), nil
+}
+
+func extract(src fs.FS, root, dst string) error {
+	return fs.WalkDir(src, root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimPrefix(strings.TrimPrefix(p, root), "/")
+		target := filepath.Join(dst, filepath.FromSlash(rel))
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := fs.ReadFile(src, p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+}
+
+func ptToMM(s string) (float64, error) {
+	v, err := strconv.ParseFloat(strings.TrimSuffix(s, "pt"), 64)
+	if err != nil {
+		return 0, fmt.Errorf("Länge %q: %w", s, err)
+	}
+	return v * 25.4 / 72, nil
+}

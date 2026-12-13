@@ -1,0 +1,21 @@
+# Briefwerk – Beispiel für den Betrieb auf dem eigenen Server.
+# Domain, TLS und Zugangsschutz übernimmt dein Reverse Proxy.
+services:
+  briefwerk:
+    image: ghcr.io/antrilas/briefwerk:latest
+    container_name: briefwerk
+    restart: unless-stopped
+    # Eigentümer des Datenordners auf dem Host (siehe `id -u` / `id -g`)
+    user: "1000:1000"
+    ports:
+      - "127.0.0.1:8080:8080" # nur lokal; der Reverse Proxy leitet weiter
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: Europe/Berlin
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m # Spitze beim Rendern; im Leerlauf deutlich weniger
