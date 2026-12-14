@@ -36,6 +36,7 @@ type seriesRequest struct {
 	Output     string            `json:"output"` // print | files | both
 	Duplex     bool              `json:"duplex"` // Druck-PDF: jeder Brief beginnt auf einem neuen Blatt
 	Recipients []seriesRecipient `json:"recipients"`
+	Paperless  bool              `json:"paperless"` // jeden Brief an Paperless senden
 }
 
 // seriesLetter baut den Brief für einen Empfänger: gemeinsamer Brief,
@@ -73,6 +74,10 @@ func recipientName(rc seriesRecipient, i int) string {
 func (s *Server) createSeries(w http.ResponseWriter, r *http.Request) {
 	var req seriesRequest
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Paperless && s.Paperless == nil {
+		writeError(w, http.StatusConflict, errPaperlessOff)
 		return
 	}
 	modes, err := parseModes(req.Mode)
@@ -135,6 +140,7 @@ func (s *Server) createSeries(w http.ResponseWriter, r *http.Request) {
 	}
 	base := strings.TrimSuffix(FileName(letters[0]), ".pdf")
 	var all []store.ArchiveFile
+	var archived []int64
 	var printPDFs [][]byte
 	for i, l := range letters {
 		name := fmt.Sprintf("%s_%03d-%s", base, i+1, safeName(recipientName(req.Recipients[i], i), 40))
@@ -151,10 +157,22 @@ func (s *Server) createSeries(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		all = append(all, files...)
+		archived = append(archived, e.ID)
 	}
 	s.Log.Info("Serienbrief archiviert", "serie", seriesID, "briefe", len(letters))
 
 	h := w.Header()
+	if req.Paperless {
+		queued := 0
+		for _, id := range archived {
+			if err := s.queuePaperless(r.Context(), id); err != nil {
+				s.Log.Warn("Paperless", "err", err)
+				continue
+			}
+			queued++
+		}
+		h.Set("X-Briefwerk-Paperless", strconv.Itoa(queued))
+	}
 	h.Set("X-Briefwerk-Series-Id", seriesID)
 	h.Set("X-Briefwerk-Count", strconv.Itoa(len(letters)))
 	if len(warnings) > 0 {

@@ -51,6 +51,7 @@ func (s *Server) systemInfo(w http.ResponseWriter, r *http.Request) {
 		"db_size":     dbSize,
 		"backups":     backups,
 		"backup_keep": s.BackupKeep,
+		"paperless":   s.paperlessInfo(),
 	})
 }
 

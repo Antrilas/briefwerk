@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"briefwerk/internal/letter"
+	"briefwerk/internal/paperless"
 	"briefwerk/internal/render"
 	"briefwerk/internal/server"
 	"briefwerk/internal/store"
@@ -36,18 +37,75 @@ type config struct {
 	Concurrency int
 	TZ          string
 	BackupKeep  int
+	// Paperless-ngx: nur mit BRIEFWERK_PAPERLESS=on aktiv
+	Paperless        bool
+	PaperlessURL     string
+	PaperlessToken   string
+	PaperlessTags    string
+	PaperlessDocType string
 }
 
 func loadConfig() config {
 	return config{
-		Addr:        env("BRIEFWERK_ADDR", ":8080"),
-		DataDir:     env("BRIEFWERK_DATA", "./data"),
-		Typst:       env("BRIEFWERK_TYPST", "typst"),
-		Jobs:        envInt("BRIEFWERK_RENDER_JOBS", 1),
-		Concurrency: envInt("BRIEFWERK_RENDER_CONCURRENCY", 1),
-		TZ:          env("TZ", "Europe/Berlin"),
-		BackupKeep:  envIntZero("BRIEFWERK_BACKUP_KEEP", 14),
+		Addr:             env("BRIEFWERK_ADDR", ":8080"),
+		DataDir:          env("BRIEFWERK_DATA", "./data"),
+		Typst:            env("BRIEFWERK_TYPST", "typst"),
+		Jobs:             envInt("BRIEFWERK_RENDER_JOBS", 1),
+		Concurrency:      envInt("BRIEFWERK_RENDER_CONCURRENCY", 1),
+		TZ:               env("TZ", "Europe/Berlin"),
+		BackupKeep:       envIntZero("BRIEFWERK_BACKUP_KEEP", 14),
+		Paperless:        envBool("BRIEFWERK_PAPERLESS"),
+		PaperlessURL:     os.Getenv("BRIEFWERK_PAPERLESS_URL"),
+		PaperlessToken:   envSecret("BRIEFWERK_PAPERLESS_TOKEN"),
+		PaperlessTags:    os.Getenv("BRIEFWERK_PAPERLESS_TAGS"),
+		PaperlessDocType: os.Getenv("BRIEFWERK_PAPERLESS_DOCUMENT_TYPE"),
 	}
+}
+
+// envBool: on/true/1/ja schaltet ein, alles andere aus.
+func envBool(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "on", "true", "1", "ja", "yes":
+		return true
+	}
+	return false
+}
+
+// envSecret liest KEY oder, für Docker-Secrets, die Datei aus KEY_FILE.
+func envSecret(key string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	if f := os.Getenv(key + "_FILE"); f != "" {
+		if b, err := os.ReadFile(f); err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return ""
+}
+
+// paperlessClient: ausgeschaltet → nil; eingeschaltet, aber unvollständig → Fehler.
+func paperlessClient(cfg config) (*paperless.Client, error) {
+	if !cfg.Paperless {
+		return nil, nil
+	}
+	tags, err := paperless.ParseIDs(cfg.PaperlessTags)
+	if err != nil {
+		return nil, fmt.Errorf("BRIEFWERK_PAPERLESS_TAGS: %w", err)
+	}
+	docType := 0
+	if cfg.PaperlessDocType != "" {
+		ids, err := paperless.ParseIDs(cfg.PaperlessDocType)
+		if err != nil || len(ids) != 1 {
+			return nil, fmt.Errorf("BRIEFWERK_PAPERLESS_DOCUMENT_TYPE: genau eine ID angeben")
+		}
+		docType = ids[0]
+	}
+	c, err := paperless.New(cfg.PaperlessURL, cfg.PaperlessToken, tags, docType)
+	if err != nil {
+		return nil, fmt.Errorf("BRIEFWERK_PAPERLESS=on, aber: %w (BRIEFWERK_PAPERLESS_URL und BRIEFWERK_PAPERLESS_TOKEN prüfen)", err)
+	}
+	return c, nil
 }
 
 func main() {
@@ -111,6 +169,18 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	pl, err := paperlessClient(cfg)
+	if err != nil {
+		return err
+	}
+	if pl != nil {
+		log.Info("Paperless-Anbindung eingeschaltet", "url", pl.BaseURL)
+		if n, err := st.AbortPendingPaperless(ctx); err == nil && n > 0 {
+			log.Warn("Unterbrochene Paperless-Übergaben als fehlgeschlagen markiert", "anzahl", n)
+		}
+	} else if cfg.PaperlessURL != "" {
+		log.Info("Paperless-Adresse gesetzt, Anbindung aber ausgeschaltet (BRIEFWERK_PAPERLESS=on fehlt)")
+	}
 	if v, err := rd.TypstVersion(ctx); err != nil {
 		log.Warn("Typst nicht gefunden – PDF-Erzeugung schlägt fehl", "pfad", cfg.Typst, "err", err)
 	} else {
@@ -121,7 +191,7 @@ func serve() error {
 		Addr: cfg.Addr,
 		Handler: (&server.Server{
 			Store: st, Renderer: rd, Version: version, Log: log, Location: loc,
-			DBPath: dbPath, BackupDir: backupDir(cfg), BackupKeep: cfg.BackupKeep,
+			DBPath: dbPath, BackupDir: backupDir(cfg), BackupKeep: cfg.BackupKeep, Paperless: pl,
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

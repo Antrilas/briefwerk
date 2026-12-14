@@ -36,6 +36,7 @@ type letterRequest struct {
 	Mode      string          `json:"mode"` // flat | source | both
 	ContactID *int64          `json:"contact_id"`
 	SeriesID  *string         `json:"series_id"`
+	Paperless bool            `json:"paperless"` // nach dem Archivieren an Paperless senden
 }
 
 // Datei-Zusätze im Modus "beide"
@@ -46,6 +47,10 @@ var modeSuffix = map[render.Mode]string{render.ModeFlat: "-versand", render.Mode
 func (s *Server) createLetter(w http.ResponseWriter, r *http.Request) {
 	var req letterRequest
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Paperless && s.Paperless == nil {
+		writeError(w, http.StatusConflict, errPaperlessOff)
 		return
 	}
 	modes, err := parseModes(req.Mode)
@@ -84,6 +89,13 @@ func (s *Server) createLetter(w http.ResponseWriter, r *http.Request) {
 	s.Log.Info("Brief archiviert", "id", e.ID, "dateien", len(files))
 
 	h := w.Header()
+	if req.Paperless {
+		if err := s.queuePaperless(r.Context(), e.ID); err != nil {
+			s.Log.Warn("Paperless", "err", err)
+		} else {
+			h.Set("X-Briefwerk-Paperless", "1")
+		}
+	}
 	h.Set("X-Briefwerk-Archive-Id", strconv.FormatInt(e.ID, 10))
 	if len(l.Warnings) > 0 {
 		warn, _ := json.Marshal(l.Warnings)

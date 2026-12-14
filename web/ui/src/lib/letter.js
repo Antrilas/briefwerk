@@ -110,6 +110,7 @@ export function applyTemplate(d, tpl, prev) {
   d.layout = tpl.layout;
   d.footerEveryPage = tpl.footer_every_page;
   d.mode = tpl.output_mode;
+  d.paperless = !!tpl.paperless;
 }
 
 /** Wert eines Bausteins, wie er in den Brief kommt. */

@@ -14,23 +14,24 @@ import (
 
 // ArchiveEntry ist ein erzeugter Brief. Einträge werden nie geändert.
 type ArchiveEntry struct {
-	ID               int64           `json:"id"`
-	CreatedAt        string          `json:"created_at"`
-	SeriesID         *string         `json:"series_id"`
-	LetterDate       string          `json:"letter_date"`
-	Subject          string          `json:"subject"`
-	Recipient        string          `json:"recipient"`
-	ContactID        *int64          `json:"contact_id"`
-	TemplateID       *int64          `json:"template_id"`
-	TemplateName     string          `json:"template_name"`
-	SenderName       string          `json:"sender_name"`
-	TypstVersion     string          `json:"typst_version"`
-	AppVersion       string          `json:"app_version"`
-	LogoImageID      *int64          `json:"-"`
-	SignatureImageID *int64          `json:"-"`
-	Files            []ArchiveFile   `json:"files"`
-	Letter           json.RawMessage `json:"letter,omitempty"` // nur in der Einzelansicht
-	Draft            json.RawMessage `json:"draft,omitempty"`
+	ID               int64            `json:"id"`
+	CreatedAt        string           `json:"created_at"`
+	SeriesID         *string          `json:"series_id"`
+	LetterDate       string           `json:"letter_date"`
+	Subject          string           `json:"subject"`
+	Recipient        string           `json:"recipient"`
+	ContactID        *int64           `json:"contact_id"`
+	TemplateID       *int64           `json:"template_id"`
+	TemplateName     string           `json:"template_name"`
+	SenderName       string           `json:"sender_name"`
+	TypstVersion     string           `json:"typst_version"`
+	AppVersion       string           `json:"app_version"`
+	LogoImageID      *int64           `json:"-"`
+	SignatureImageID *int64           `json:"-"`
+	Files            []ArchiveFile    `json:"files"`
+	Letter           json.RawMessage  `json:"letter,omitempty"` // nur in der Einzelansicht
+	Draft            json.RawMessage  `json:"draft,omitempty"`
+	Paperless        *PaperlessUpload `json:"paperless,omitempty"` // letzte Übergabe
 }
 
 // ArchiveFile ist ein PDF eines Archiveintrags (flach und/oder mit Quelldaten).
@@ -179,7 +180,23 @@ func (s *Store) Archive(ctx context.Context, q ArchiveQuery) ([]ArchiveEntry, in
 		}
 		out[byID[aid]].Files = append(out[byID[aid]].Files, f)
 	}
-	return out, total, frows.Err()
+	if err := frows.Err(); err != nil {
+		return nil, 0, err
+	}
+	pl, err := s.latestPaperless(ctx, func() []int64 {
+		ids := make([]int64, len(out))
+		for i, e := range out {
+			ids[i] = e.ID
+		}
+		return ids
+	}())
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range out {
+		out[i].Paperless = pl[out[i].ID]
+	}
+	return out, total, nil
 }
 
 // ArchiveEntry liefert einen Eintrag mit Briefdaten und Entwurf.
@@ -209,7 +226,12 @@ func (s *Store) ArchiveEntry(ctx context.Context, id int64) (ArchiveEntry, error
 		}
 		e.Files = append(e.Files, f)
 	}
-	return e, rows.Err()
+	if err := rows.Err(); err != nil {
+		return e, err
+	}
+	pl, err := s.latestPaperless(ctx, []int64{id})
+	e.Paperless = pl[id]
+	return e, err
 }
 
 // ArchiveFileData liefert eine Datei samt Inhalt.

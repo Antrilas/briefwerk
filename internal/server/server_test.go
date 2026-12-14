@@ -22,6 +22,12 @@ import (
 
 func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	return newTestServerWith(t, nil)
+}
+
+// newTestServerWith erlaubt, den Server vor dem Start anzupassen.
+func newTestServerWith(t *testing.T, setup func(*Server)) *httptest.Server {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(context.Background(), filepath.Join(dir, "t.db"))
 	if err != nil {
@@ -35,6 +41,9 @@ func newTestServer(t *testing.T) *httptest.Server {
 	}
 	s := &Server{Store: st, Renderer: rd, Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Location: time.UTC,
 		DBPath: filepath.Join(dir, "t.db"), BackupDir: filepath.Join(dir, "backups"), BackupKeep: 2}
+	if setup != nil {
+		setup(s)
+	}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return ts

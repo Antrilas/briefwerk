@@ -61,6 +61,26 @@
     </div>
 
     <section class="card mt">
+      <h3>Paperless</h3>
+      {#if info.paperless?.enabled}
+        <table class="kv">
+          <tbody>
+            <tr><td>Status</td><td>eingeschaltet</td></tr>
+            <tr><td>Adresse</td><td><code>{info.paperless.url}</code></td></tr>
+            <tr><td>Tags (IDs)</td><td>{info.paperless.tags?.length ? info.paperless.tags.join(", ") : "–"}</td></tr>
+            <tr><td>Dokumenttyp (ID)</td><td>{info.paperless.document_type || "–"}</td></tr>
+          </tbody>
+        </table>
+        <p class="muted small">Briefe gehen nur an Paperless, wenn beim Erzeugen „an Paperless“ angehakt ist oder sie im Archiv gesendet werden.</p>
+      {:else}
+        <p class="muted small">
+          Ausgeschaltet. Einschalten mit <code>BRIEFWERK_PAPERLESS=on</code>, <code>BRIEFWERK_PAPERLESS_URL</code> und
+          <code>BRIEFWERK_PAPERLESS_TOKEN</code> (siehe README).
+        </p>
+      {/if}
+    </section>
+
+    <section class="card mt">
       <div class="toolbar">
         <h3 style="margin:0">Backups</h3>
         <span style="flex:1"></span>

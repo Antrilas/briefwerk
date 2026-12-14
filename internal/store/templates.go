@@ -41,6 +41,7 @@ type Template struct {
 	FooterEveryPage bool                   `json:"footer_every_page"`
 	RefStyle        string                 `json:"ref_style"`   // block | line
 	OutputMode      string                 `json:"output_mode"` // flat | source | both
+	Paperless       bool                   `json:"paperless"`   // „An Paperless senden“ vorausgewählt
 	SenderID        *int64                 `json:"sender_id"`
 	Fields          map[string]FieldConfig `json:"fields"`
 	CustomFields    []CustomField          `json:"custom_fields"`
@@ -166,14 +167,14 @@ func (t *Template) normalize() error {
 	return nil
 }
 
-const templateCols = `id, name, sort, layout, form, marks, footer_every_page, ref_style, output_mode,
+const templateCols = `id, name, sort, layout, form, marks, footer_every_page, ref_style, output_mode, paperless,
 	sender_id, fields, custom_fields, created_at, updated_at`
 
 func scanTemplate(row interface{ Scan(...any) error }) (Template, error) {
 	var t Template
 	var fields, custom string
 	err := row.Scan(&t.ID, &t.Name, &t.Sort, &t.Layout, &t.Form, &t.Marks, &t.FooterEveryPage,
-		&t.RefStyle, &t.OutputMode, &t.SenderID, &fields, &custom, &t.CreatedAt, &t.UpdatedAt)
+		&t.RefStyle, &t.OutputMode, &t.Paperless, &t.SenderID, &fields, &custom, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -219,19 +220,19 @@ func (s *Store) SaveTemplate(ctx context.Context, t *Template) error {
 	}
 	fields, _ := json.Marshal(t.Fields)
 	custom, _ := json.Marshal(t.CustomFields)
-	vals := []any{t.Name, t.Layout, t.Form, t.Marks, t.FooterEveryPage, t.RefStyle, t.OutputMode,
+	vals := []any{t.Name, t.Layout, t.Form, t.Marks, t.FooterEveryPage, t.RefStyle, t.OutputMode, t.Paperless,
 		t.SenderID, string(fields), string(custom)}
 	if t.ID == 0 {
 		res, err := s.DB.ExecContext(ctx, `INSERT INTO templates (name, layout, form, marks,
-			footer_every_page, ref_style, output_mode, sender_id, fields, custom_fields, sort)
-			VALUES (?,?,?,?,?,?,?,?,?,?, (SELECT coalesce(max(sort), 0) + 1 FROM templates))`, vals...)
+			footer_every_page, ref_style, output_mode, paperless, sender_id, fields, custom_fields, sort)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?, (SELECT coalesce(max(sort), 0) + 1 FROM templates))`, vals...)
 		if err != nil {
 			return err
 		}
 		t.ID, _ = res.LastInsertId()
 	} else {
 		res, err := s.DB.ExecContext(ctx, `UPDATE templates SET name=?, layout=?, form=?, marks=?,
-			footer_every_page=?, ref_style=?, output_mode=?, sender_id=?, fields=?, custom_fields=?,
+			footer_every_page=?, ref_style=?, output_mode=?, paperless=?, sender_id=?, fields=?, custom_fields=?,
 			updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?`, append(vals, t.ID)...)
 		if err != nil {
 			return err

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"briefwerk/internal/letter"
+	"briefwerk/internal/paperless"
 	"briefwerk/internal/render"
 	"briefwerk/internal/store"
 	"briefwerk/web"
@@ -33,6 +34,9 @@ type Server struct {
 	DBPath     string
 	BackupDir  string
 	BackupKeep int
+	// Paperless: Übergabe an Paperless-ngx; nil = ausgeschaltet
+	Paperless *paperless.Client
+	pq        chan paperlessJob
 }
 
 func (s *Server) Handler() http.Handler {
@@ -47,6 +51,7 @@ func (s *Server) Handler() http.Handler {
 	s.routesTemplates(mux)
 	s.routesArchive(mux)
 	s.routesSystem(mux)
+	s.routesPaperless(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("unbekannter API-Pfad"))
 	})
@@ -92,7 +97,7 @@ func (s *Server) version(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		typst = "nicht gefunden"
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"briefwerk": s.Version, "typst": typst})
+	writeJSON(w, http.StatusOK, map[string]any{"briefwerk": s.Version, "typst": typst, "paperless": s.Paperless != nil})
 }
 
 func (s *Server) sample(w http.ResponseWriter, r *http.Request) {

@@ -15,6 +15,7 @@
   let saving = $state(false);
   let fileInput;
   let templates = $state([]);
+  let archived = $state(null); // Anzahl archivierter Briefe an den geöffneten Kontakt
 
   const empty = () => ({
     salutation: "", title: "", first_name: "", last_name: "", company: "", department: "",
@@ -49,11 +50,18 @@
   onMount(() => {
     load();
     api.get("templates").then((t) => (templates = t)).catch(() => {});
+    // #/adressbuch/<id> öffnet den Kontakt direkt (Link aus dem Archiv)
+    const id = Number(location.hash.match(/adressbuch\/(\d+)/)?.[1]);
+    if (id) api.get(`contacts/${id}`).then(open).catch(toastError);
   });
 
   function open(c) {
     editing = structuredClone($state.snapshot(c ?? empty()));
     dups = [];
+    archived = null;
+    if (c?.id) {
+      api.get(`archive?limit=1&contact=${c.id}`).then((r) => (archived = r.total)).catch(() => {});
+    }
   }
 
   async function save(force = false) {
@@ -162,6 +170,15 @@
 
 {#if editing}
   <Modal title={editing.id ? "Kontakt bearbeiten" : "Neuer Kontakt"} onclose={() => (editing = null)} wide>
+    {#if editing.id && archived !== null}
+      <p class="small archived">
+        {#if archived}
+          <a href="#/archiv/kontakt/{editing.id}" onclick={() => (editing = null)}>{archived === 1 ? "1 Brief" : `${archived} Briefe`} an diesen Kontakt im Archiv anzeigen</a>
+        {:else}
+          <span class="muted">Noch keine Briefe an diesen Kontakt im Archiv.</span>
+        {/if}
+      </p>
+    {/if}
     <ContactFields bind:contact={editing} />
     {#if templates.length > 1}
       <div class="pref">
@@ -182,7 +199,7 @@
     {/if}
     {#snippet footer()}
       {#if editing.id}<button class="danger" onclick={remove}>Löschen</button>{/if}
-      {#if editing.id}<a class="button" href="#/archiv/kontakt/{editing.id}" onclick={() => (editing = null)}>Briefe an diesen Kontakt</a>{/if}
+      {#if editing.id}<a class="button" href="#/archiv/kontakt/{editing.id}" onclick={() => (editing = null)}>Briefe im Archiv{archived ? ` (${archived})` : ""}</a>{/if}
       <span style="flex:1"></span>
       <button onclick={() => (editing = null)}>Abbrechen</button>
       {#if dups.length}
@@ -197,6 +214,7 @@
 <style>
   .danger-link { color: var(--err); margin-left: auto; }
   .pref { margin-top: .75rem; max-width: 360px; }
+  .archived { margin: 0 0 .75rem; }
   .grow { flex: 1; }
   .tags { margin-bottom: 1rem; }
   .tags .tag { cursor: pointer; font: inherit; font-size: .8rem; padding: .15rem .6rem; }

@@ -57,11 +57,11 @@ export async function renderLetter(letter, mode = "flat") {
  * Erzeugt einen Brief, archiviert ihn und liefert die Datei(en):
  * {blob, filename, warnings, archiveId}. mode: flat | source | both (ZIP).
  */
-export async function createLetter(letter, draft, mode, contactId = null) {
+export async function createLetter(letter, draft, mode, contactId = null, paperless = false) {
   const res = await fetch("api/letters", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ letter, draft, mode, contact_id: contactId }),
+    body: JSON.stringify({ letter, draft, mode, contact_id: contactId, paperless }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({ error: res.statusText }));
@@ -77,6 +77,7 @@ export async function createLetter(letter, draft, mode, contactId = null) {
     filename: m ? m[1] : "brief.pdf",
     warnings,
     archiveId: Number(res.headers.get("X-Briefwerk-Archive-Id")) || null,
+    paperless: res.headers.get("X-Briefwerk-Paperless") === "1",
   };
 }
 
@@ -84,11 +85,11 @@ export async function createLetter(letter, draft, mode, contactId = null) {
  * Serienbrief: letter ist der gemeinsame Brief, recipients die Empfänger
  * ({contact_id, lines, vars}). output: print | files | both.
  */
-export async function createSeries(letter, recipients, draft, mode, output, duplex = false) {
+export async function createSeries(letter, recipients, draft, mode, output, duplex = false, paperless = false) {
   const res = await fetch("api/series", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ letter, recipients, draft, mode, output, duplex }),
+    body: JSON.stringify({ letter, recipients, draft, mode, output, duplex, paperless }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({ error: res.statusText }));
@@ -105,6 +106,7 @@ export async function createSeries(letter, recipients, draft, mode, output, dupl
     warnings,
     count: Number(res.headers.get("X-Briefwerk-Count")) || 0,
     seriesId: res.headers.get("X-Briefwerk-Series-Id"),
+    paperless: Number(res.headers.get("X-Briefwerk-Paperless")) || 0,
   };
 }
 

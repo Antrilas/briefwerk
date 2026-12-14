@@ -31,12 +31,14 @@
   let offerSave = $state(null); // { contact, dups }
   let manualPreview = $state(null);
   let previewIdx = $state(0); // Serienbrief: Vorschau für diesen Empfänger
+  let paperlessOn = $state(false); // Paperless-Anbindung eingeschaltet (BRIEFWERK_PAPERLESS)
 
   const tpl = $derived(templates.find((t) => t.id === d.templateId) ?? null);
   const sender = $derived(senders.find((s) => s.id === d.senderId));
   const spec = $derived(Object.fromEntries(specs.map((s) => [s.key, s])));
 
   onMount(async () => {
+    api.get("version").then((v) => (paperlessOn = !!v.paperless)).catch(() => {});
     try {
       [senders, templates, { fields: specs, placeholders: placeholderDocs }] = await Promise.all([
         api.get("senders"), api.get("templates"), api.get("templates/fields"),
@@ -118,9 +120,9 @@
     downloading = true;
     try {
       const contacts = $state.snapshot(d.seriesContacts);
-      const { blob, filename, warnings, count } = await createSeries(letter, seriesRecipients(contacts), $state.snapshot(d), d.mode, d.seriesOutput, !!d.duplex);
+      const { blob, filename, warnings, count, paperless } = await createSeries(letter, seriesRecipients(contacts), $state.snapshot(d), d.mode, d.seriesOutput, !!d.duplex, paperlessOn && !!d.paperless);
       download(blob, filename);
-      toast(`Serienbrief mit ${count} Briefen erzeugt und im Archiv abgelegt` + (warnings.length ? "\n" + warnings.slice(0, 5).join("\n") + (warnings.length > 5 ? `\n… und ${warnings.length - 5} weitere Hinweise` : "") : ""));
+      toast(`Serienbrief mit ${count} Briefen erzeugt und im Archiv abgelegt` + (paperless ? `; ${paperless} gehen an Paperless` : "") + (warnings.length ? "\n" + warnings.slice(0, 5).join("\n") + (warnings.length > 5 ? `\n… und ${warnings.length - 5} weitere Hinweise` : "") : ""));
       Promise.all(contacts.map((c) => api.post(`contacts/${c.id}/used`))).catch(() => {});
     } catch (e) {
       toastError(e);
@@ -135,10 +137,10 @@
     try {
       const r = d.recipient;
       const contactId = r?.fromBook ? (r.contact.id ?? null) : null;
-      const { blob, filename, warnings, archiveId } = await createLetter(letter, $state.snapshot(d), d.mode, contactId);
+      const { blob, filename, warnings, archiveId, paperless } = await createLetter(letter, $state.snapshot(d), d.mode, contactId, paperlessOn && !!d.paperless);
       download(blob, filename);
       const what = { flat: "PDF (flach)", source: "PDF mit Quelldaten", both: "Beide PDFs (ZIP)" }[d.mode];
-      toast(`${what} erzeugt und im Archiv abgelegt (Nr. ${archiveId})` + (warnings.length ? "\n" + warnings.join("\n") : ""));
+      toast(`${what} erzeugt und im Archiv abgelegt (Nr. ${archiveId})` + (paperless ? ", geht an Paperless" : "") + (warnings.length ? "\n" + warnings.join("\n") : ""));
       if (r?.fromBook && r.contact.id) {
         api.post(`contacts/${r.contact.id}/used`).catch(() => {});
       } else if (r && manualPreview) {
@@ -318,6 +320,9 @@
         {#if d.seriesOutput !== "files"}
           <label class="check small duplex" title="Leerseite nach Briefen mit ungerader Seitenzahl, damit jeder Brief auf einem neuen Blatt beginnt"><input type="checkbox" bind:checked={d.duplex} /> beidseitig</label>
         {/if}
+      {/if}
+      {#if paperlessOn}
+        <label class="check small duplex" title="Den Brief nach dem Erzeugen an Paperless übergeben (Status im Archiv)"><input type="checkbox" bind:checked={d.paperless} /> an Paperless</label>
       {/if}
       <button class="primary" disabled={missing.length > 0 || downloading} title={missing.length ? "Es fehlt: " + missing.join(", ") : ""} onclick={doDownload}>{d.series ? `Serienbrief erzeugen (${d.seriesContacts.length})` : d.mode === "both" ? "ZIP herunterladen" : "PDF herunterladen"}</button>
     {/snippet}

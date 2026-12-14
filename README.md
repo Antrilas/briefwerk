@@ -6,8 +6,9 @@ Briefwerk setzt Geschäfts- und Privatbriefe nach **DIN 5008** (Form A und B) mi
 [Typst](https://typst.app). Brieftexte werden in **Markdown** geschrieben, das
 Ergebnis ist ein archivtaugliches **PDF/A**.
 
-> **Status:** Phase 8. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen,
-> Brief-Editor mit Live-Vorschau, Archiv, Serienbrief und Backups stehen.
+> **Status:** Phase 9. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen,
+> Brief-Editor mit Live-Vorschau, Archiv, Serienbrief, Backups und die Übergabe an
+> Paperless-ngx stehen.
 
 ## Merkmale
 
@@ -59,9 +60,13 @@ Ergebnis ist ein archivtaugliches **PDF/A**.
 - **Archiv:** Jeder erzeugte Brief wird mit seinen PDFs, den Briefdaten,
   SHA-256-Prüfsummen und der Typst-Version abgelegt. Einträge sind unveränderlich
   (die Datenbank verhindert Änderungen); suchen, ansehen, herunterladen, löschen
-  und als neuen Brief öffnen. Im Adressbuch gibt es je Kontakt „Briefe an diesen
-  Kontakt“. Auch beim flachen PDF behält das Archiv die Briefdaten – nur die
+  und als neuen Brief öffnen. Das Archiv lässt sich nach einem Kontakt aus dem
+  Adressbuch filtern; im Kontaktdialog führt „Briefe im Archiv (n)“ direkt dorthin. Auch beim flachen PDF behält das Archiv die Briefdaten – nur die
   verschickte Datei enthält nichts davon.
+- **Paperless-ngx (optional, abschaltbar):** Briefe gehen nur dann an Paperless,
+  wenn beim Erzeugen „an Paperless“ angehakt ist (Vorauswahl je Vorlage) oder
+  sie im Archiv mit „An Paperless senden“ übergeben werden. Der Status steht im
+  Archiv; fehlgeschlagene Übergaben lassen sich erneut senden.
 - **Wenig RAM:** unter 10 MB im Leerlauf (gemessen im Container). Typst läuft nur während des Renderns
   als kurzer Prozess.
 - **Offline:** Schriften (Source Sans 3) und Typst-Pakete sind im Image enthalten.
@@ -137,6 +142,27 @@ Briefwerk-Version werden abgelehnt.
 
 Das Adressbuch lässt sich zusätzlich jederzeit als vCard oder CSV exportieren.
 
+### Paperless-ngx
+
+Die Anbindung ist ausgeschaltet, solange `BRIEFWERK_PAPERLESS=on` fehlt. Briefwerk
+nutzt nur den dokumentierten Upload `POST /api/documents/post_document/` mit
+einem API-Token (in Paperless unter „Mein Profil“ erzeugen):
+
+```yaml
+    environment:
+      BRIEFWERK_PAPERLESS: "on"
+      BRIEFWERK_PAPERLESS_URL: "http://paperless:8000"
+      BRIEFWERK_PAPERLESS_TOKEN_FILE: /run/secrets/paperless_token
+      BRIEFWERK_PAPERLESS_TAGS: "12"            # optional: Tag-IDs, kommagetrennt
+      BRIEFWERK_PAPERLESS_DOCUMENT_TYPE: "4"    # optional: Dokumenttyp-ID
+```
+
+Übergeben wird die Fassung mit Quelldaten (sonst die flache), mit dem Betreff als
+Titel und dem Briefdatum als Erstellungsdatum. Die Übergabe läuft im Hintergrund;
+das Erzeugen des Briefs wartet nie auf Paperless. Ob Paperless das Dokument danach
+angelegt hat (z. B. kein Duplikat), zeigt Paperless unter „Aufgaben“. Ist die
+Anbindung eingeschaltet, aber unvollständig konfiguriert, startet Briefwerk nicht.
+
 ### Eigene Layouts
 
 Wer das Aussehen ändern will, legt unter `data/layouts/<name>/main.typ` ein eigenes
@@ -170,6 +196,11 @@ Weitere Dateien (Bilder, Schriften als Grafik o. Ä.) im selben Ordner sind unte
 | `BRIEFWERK_RENDER_JOBS` | `1` | Threads je Render-Vorgang |
 | `BRIEFWERK_RENDER_CONCURRENCY` | `1` | gleichzeitige Render-Vorgänge |
 | `BRIEFWERK_BACKUP_KEEP` | `14` | Anzahl der täglichen Backups, `0` = aus |
+| `BRIEFWERK_PAPERLESS` | aus | `on` schaltet die Übergabe an Paperless-ngx ein |
+| `BRIEFWERK_PAPERLESS_URL` | – | Adresse von Paperless, z. B. `http://paperless:8000` |
+| `BRIEFWERK_PAPERLESS_TOKEN` | – | API-Token (oder `BRIEFWERK_PAPERLESS_TOKEN_FILE` für Docker-Secrets) |
+| `BRIEFWERK_PAPERLESS_TAGS` | – | Tag-IDs für jeden Brief, kommagetrennt |
+| `BRIEFWERK_PAPERLESS_DOCUMENT_TYPE` | – | Dokumenttyp-ID |
 | `TZ` | `Europe/Berlin` | Zeitzone für das Briefdatum und die Backup-Namen |
 | `GOMEMLIMIT` | `48MiB` | weiches Speicherlimit des Go-Prozesses |
 

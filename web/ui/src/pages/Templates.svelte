@@ -43,7 +43,7 @@
   function blank() {
     return {
       name: "", layout: "din5008", form: "B", marks: true, footer_every_page: false, ref_style: "block",
-      output_mode: "flat", sender_id: null, custom_fields: [],
+      output_mode: "flat", paperless: false, sender_id: null, custom_fields: [],
       fields: Object.fromEntries(specs.map((s) => [s.key, { ...s.default, label: "" }])),
     };
   }
@@ -227,6 +227,7 @@
         <div class="opts full">
           <label class="check"><input type="checkbox" bind:checked={editing.marks} /> Falz- und Lochmarken</label>
           <label class="check"><input type="checkbox" bind:checked={editing.footer_every_page} /> Fußzeile auf jeder Seite</label>
+          <label class="check" title="Nur wirksam, wenn die Paperless-Anbindung eingeschaltet ist (siehe System)"><input type="checkbox" bind:checked={editing.paperless} /> „an Paperless“ vorauswählen</label>
         </div>
       </div>
 
