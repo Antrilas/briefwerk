@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"briefwerk/internal/letter"
 	"briefwerk/internal/paperless"
 	"briefwerk/internal/store"
 )
@@ -97,7 +98,11 @@ func paperlessTitle(e store.ArchiveEntry) string {
 	if t := strings.TrimSpace(e.Subject); t != "" {
 		return t
 	}
-	return "Brief an " + strings.Split(e.Recipient, "\n")[0]
+	what := "Brief an "
+	if e.Kind == letter.KindSheet {
+		what = "Adressblatt an "
+	}
+	return what + strings.Split(e.Recipient, "\n")[0]
 }
 
 // sendToPaperless: Archiveintrag (erneut) an Paperless senden.

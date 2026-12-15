@@ -109,3 +109,46 @@ func postRaw(t *testing.T, ts *httptest.Server, path, ctype string, body []byte)
 	t.Cleanup(func() { res.Body.Close() })
 	return res
 }
+
+func TestAddressSheet(t *testing.T) {
+	if !hasTypst() {
+		t.Skip("typst fehlt")
+	}
+	ts := newTestServer(t)
+	l := letter.Sample()
+	l.Kind = letter.KindSheet
+	l.Subject = ""
+	l.Recipient.Lines = []string{"Jan Kowalski", "ul. Marszałkowska 1", "00-950 Warszawa", "POLEN"}
+	raw, _ := json.Marshal(l)
+	res := post(t, ts, "/api/letters", map[string]any{"letter": json.RawMessage(raw), "mode": "flat"})
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 200 || !bytes.HasPrefix(body, []byte("%PDF-")) {
+		t.Fatalf("Adressblatt: %d %s", res.StatusCode, body[:min(len(body), 300)])
+	}
+	if cd := res.Header.Get("Content-Disposition"); !strings.Contains(cd, "Adressblatt-Jan-Kowalski") {
+		t.Errorf("Dateiname: %q", cd)
+	}
+	var e store.ArchiveEntry
+	call(t, ts, "GET", "/api/archive/"+res.Header.Get("X-Briefwerk-Archive-Id"), nil, &e)
+	if e.Kind != letter.KindSheet || e.Subject != "" || !strings.Contains(e.Recipient, "00-950 Warszawa") {
+		t.Fatalf("Archiveintrag: kind=%q subject=%q recipient=%q", e.Kind, e.Subject, e.Recipient)
+	}
+	var found struct {
+		Total int `json:"total"`
+	}
+	call(t, ts, "GET", "/api/archive?q=adressblatt+warszawa", nil, &found)
+	if found.Total != 1 {
+		t.Errorf("Suche nach Adressblatt: %d Treffer", found.Total)
+	}
+	var stored letter.Letter
+	_ = json.Unmarshal(e.Letter, &stored)
+	if stored.Body != "" || stored.Closing != "" || stored.Signature.Name != "" {
+		t.Errorf("Brieftext im Adressblatt gespeichert: %+v", stored)
+	}
+	// ein normaler Brief braucht weiterhin einen Betreff
+	l.Kind = ""
+	raw, _ = json.Marshal(l)
+	if code := call(t, ts, "POST", "/api/letters", map[string]any{"letter": json.RawMessage(raw)}, nil); code != http.StatusBadRequest && code != http.StatusUnprocessableEntity {
+		t.Errorf("Brief ohne Betreff: %d", code)
+	}
+}

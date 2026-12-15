@@ -19,7 +19,16 @@ const (
 	MaxRefLineItems = 3 // Bezugszeichenzeile: drei Spalten + Datum
 )
 
+// Briefarten: ein normaler Brief oder ein Adressblatt (nur Anschrift, z. B.
+// als Deckblatt für zurückgeschickte Formulare im Fensterumschlag).
+const (
+	KindLetter = ""
+	KindSheet  = "sheet"
+)
+
 type Letter struct {
+	// Kind: KindLetter oder KindSheet.
+	Kind       string     `json:"kind,omitempty"`
 	Layout     Layout     `json:"layout"`
 	Sender     Sender     `json:"sender"`
 	Recipient  Recipient  `json:"recipient"`
@@ -135,6 +144,13 @@ func (l *Letter) Normalize(now time.Time) {
 	if l.Layout.RefStyle == "" {
 		l.Layout.RefStyle = "block"
 	}
+	l.Kind = strings.ToLower(strings.TrimSpace(l.Kind))
+	if l.Kind == KindSheet {
+		// Adressblatt: kein Brieftext, kein Gruß, keine Unterschrift
+		l.Salutation, l.Body, l.Closing = "", "", ""
+		l.Signature = Signature{}
+		l.Copies = nil
+	}
 	l.expandPlaceholders(now)
 	l.Recipient.Lines = compact(l.Recipient.Lines)
 	l.Recipient.Notes = compact(l.Recipient.Notes)
@@ -157,6 +173,9 @@ func (l *Letter) Normalize(now time.Time) {
 // Validate prüft die DIN-5008-Grenzen. Alle Fehler werden gesammelt.
 func (l *Letter) Validate() error {
 	var errs []error
+	if l.Kind != KindLetter && l.Kind != KindSheet {
+		errs = append(errs, fmt.Errorf("Briefart %q unbekannt", l.Kind))
+	}
 	if l.Layout.Form != "A" && l.Layout.Form != "B" {
 		errs = append(errs, fmt.Errorf("Form %q unbekannt (erlaubt: A, B)", l.Layout.Form))
 	}
@@ -171,7 +190,7 @@ func (l *Letter) Validate() error {
 	if n := len(l.Recipient.Notes); n > MaxNoteLines {
 		errs = append(errs, fmt.Errorf("%d Vermerkzeilen, erlaubt sind %d", n, MaxNoteLines))
 	}
-	if strings.TrimSpace(l.Subject) == "" {
+	if strings.TrimSpace(l.Subject) == "" && l.Kind != KindSheet {
 		errs = append(errs, errors.New("Betreff fehlt"))
 	}
 	if len(l.Sender.Footer) > 4 {

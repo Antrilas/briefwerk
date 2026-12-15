@@ -17,6 +17,7 @@ type ArchiveEntry struct {
 	ID               int64            `json:"id"`
 	CreatedAt        string           `json:"created_at"`
 	SeriesID         *string          `json:"series_id"`
+	Kind             string           `json:"kind"` // "" = Brief, "sheet" = Adressblatt
 	LetterDate       string           `json:"letter_date"`
 	Subject          string           `json:"subject"`
 	Recipient        string           `json:"recipient"`
@@ -56,7 +57,11 @@ func (s *Store) AddArchive(ctx context.Context, e *ArchiveEntry) error {
 	if len(e.Files) == 0 {
 		return errors.New("Archiv: keine Dateien")
 	}
-	search := contact.Fold(strings.Join([]string{e.Subject, e.Recipient, e.TemplateName, e.SenderName, e.LetterDate}, " "))
+	words := []string{e.Subject, e.Recipient, e.TemplateName, e.SenderName, e.LetterDate}
+	if e.Kind == "sheet" {
+		words = append(words, "Adressblatt")
+	}
+	search := contact.Fold(strings.Join(words, " "))
 	var draft any
 	if len(e.Draft) > 0 && string(e.Draft) != "null" {
 		draft = string(e.Draft)
@@ -66,11 +71,11 @@ func (s *Store) AddArchive(ctx context.Context, e *ArchiveEntry) error {
 		return err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, `INSERT INTO archive (series_id, letter_date, subject, recipient,
+	err = tx.QueryRowContext(ctx, `INSERT INTO archive (series_id, kind, letter_date, subject, recipient,
 		contact_id, template_id, template_name, sender_name, letter_json, draft_json, logo_image_id,
 		signature_image_id, typst_version, app_version, search)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id, created_at`,
-		e.SeriesID, e.LetterDate, e.Subject, e.Recipient, e.ContactID, e.TemplateID, e.TemplateName,
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id, created_at`,
+		e.SeriesID, e.Kind, e.LetterDate, e.Subject, e.Recipient, e.ContactID, e.TemplateID, e.TemplateName,
 		e.SenderName, string(e.Letter), draft, e.LogoImageID, e.SignatureImageID, e.TypstVersion,
 		e.AppVersion, search).Scan(&e.ID, &e.CreatedAt)
 	if err != nil {
@@ -97,12 +102,12 @@ type ArchiveQuery struct {
 	Offset    int
 }
 
-const archiveCols = `id, created_at, series_id, letter_date, subject, recipient, contact_id, template_id,
+const archiveCols = `id, created_at, series_id, kind, letter_date, subject, recipient, contact_id, template_id,
 	template_name, sender_name, typst_version, app_version`
 
 func scanArchive(row interface{ Scan(...any) error }, extra ...any) (ArchiveEntry, error) {
 	var e ArchiveEntry
-	err := row.Scan(append([]any{&e.ID, &e.CreatedAt, &e.SeriesID, &e.LetterDate, &e.Subject, &e.Recipient,
+	err := row.Scan(append([]any{&e.ID, &e.CreatedAt, &e.SeriesID, &e.Kind, &e.LetterDate, &e.Subject, &e.Recipient,
 		&e.ContactID, &e.TemplateID, &e.TemplateName, &e.SenderName, &e.TypstVersion, &e.AppVersion}, extra...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, ErrNotFound

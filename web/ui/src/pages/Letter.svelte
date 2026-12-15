@@ -91,6 +91,7 @@
     ready ? missingFields(d, tpl, specs, { sender, recipient: d.series ? d.seriesContacts.length > 0 : d.recipient }) : ["…"],
   );
   // Für die Vorschau reichen Absender, Empfänger und Betreff
+  const sheet = $derived(!!d.sheet && !d.series);
   const previewMissing = $derived(missing.filter((m) => ["Absender", "Empfänger", fieldLabel(tpl, spec.subject ?? { label: "Betreff" })].includes(m)));
   const letter = $derived(ready && sender ? buildLetter($state.snapshot(d), tpl, sender, recipientView) : null);
 
@@ -139,7 +140,7 @@
       const contactId = r?.fromBook ? (r.contact.id ?? null) : null;
       const { blob, filename, warnings, archiveId, paperless } = await createLetter(letter, $state.snapshot(d), d.mode, contactId, paperlessOn && !!d.paperless);
       download(blob, filename);
-      const what = { flat: "PDF (flach)", source: "PDF mit Quelldaten", both: "Beide PDFs (ZIP)" }[d.mode];
+      const what = (sheet ? "Adressblatt: " : "") + { flat: "PDF (flach)", source: "PDF mit Quelldaten", both: "Beide PDFs (ZIP)" }[d.mode];
       toast(`${what} erzeugt und im Archiv abgelegt (Nr. ${archiveId})` + (paperless ? ", geht an Paperless" : "") + (warnings.length ? "\n" + warnings.join("\n") : ""));
       if (r?.fromBook && r.contact.id) {
         api.post(`contacts/${r.contact.id}/used`).catch(() => {});
@@ -191,7 +192,7 @@
 {#snippet field(key, id, opts = {})}
   {#if shown(key)}
     <div class={opts.cls}>
-      <label for={id}>{label(key)}</label>
+      <label for={id}>{opts.label ?? label(key)}</label>
       {#if opts.multi}
         <textarea {id} rows={opts.rows ?? 1} bind:value={d.fields[key]} readonly={locked(key)} placeholder={opts.placeholder}></textarea>
       {:else}
@@ -235,8 +236,9 @@
     <div class="rhead">
       <h3>Empfänger</h3>
       <div class="seg" role="radiogroup" aria-label="Art des Briefes">
-        <button role="radio" aria-checked={!d.series} class:on={!d.series} onclick={() => (d.series = false)}>Einzelbrief</button>
-        <button role="radio" aria-checked={d.series} class:on={d.series} onclick={() => (d.series = true)}>Serienbrief</button>
+        <button role="radio" aria-checked={!d.series && !d.sheet} class:on={!d.series && !d.sheet} onclick={() => { d.series = false; d.sheet = false; }}>Einzelbrief</button>
+        <button role="radio" aria-checked={d.series} class:on={d.series} onclick={() => { d.series = true; d.sheet = false; }}>Serienbrief</button>
+        <button role="radio" aria-checked={sheet} class:on={sheet} onclick={() => { d.sheet = true; d.series = false; }}>Adressblatt</button>
       </div>
     </div>
     {#if d.series}
@@ -277,6 +279,13 @@
     </div>
 
     <h3>Inhalt</h3>
+    {#if sheet}
+      <p class="muted small">Adressblatt: Es wird nur die Seite mit Absender, Anschrift und Infoblock gedruckt – zum Vorlegen vor ein Formular im Fensterumschlag. Betreff und Anlagen sind freiwillig.</p>
+      <div class="grid g2">
+        {@render field("subject", "l-subj", { inputCls: "subject", label: "Betreff (freiwillig)", placeholder: "z. B. Rücksendung Antrag vom 01.12.2026" })}
+        {@render field("enclosures", "l-enc", { multi: true, rows: 2 })}
+      </div>
+    {:else}
     <div class="grid">
       {@render field("subject", "l-subj", { inputCls: "subject" })}
       {@render field("salutation", "l-sal")}
@@ -294,6 +303,7 @@
         {@render field("copies", "l-cc", { multi: true, rows: 2 })}
       </div>
     </div>
+    {/if}
 
     <h3>Layout</h3>
     <div class="row">
@@ -304,7 +314,7 @@
     <p class="muted small">* Pflichtfeld der Vorlage. Platzhalter wie <code>{"{{empfaenger.anrede}}"}</code> werden beim Erzeugen ersetzt.</p>
   </section>
 
-  <PdfPreview {letter} missing={previewMissing} hint="Absender, Empfänger und Betreff angeben – dann erscheint hier der Brief.">
+  <PdfPreview {letter} missing={previewMissing} hint={sheet ? "Absender und Empfänger angeben – dann erscheint hier das Adressblatt." : "Absender, Empfänger und Betreff angeben – dann erscheint hier der Brief."}>
     {#snippet toolbar()}
       <select bind:value={d.mode} aria-label="Ausgabe-Modus">
         <option value="flat">Flach (Versand)</option>
@@ -324,7 +334,7 @@
       {#if paperlessOn}
         <label class="check small duplex" title="Den Brief nach dem Erzeugen an Paperless übergeben (Status im Archiv)"><input type="checkbox" bind:checked={d.paperless} /> an Paperless</label>
       {/if}
-      <button class="primary" disabled={missing.length > 0 || downloading} title={missing.length ? "Es fehlt: " + missing.join(", ") : ""} onclick={doDownload}>{d.series ? `Serienbrief erzeugen (${d.seriesContacts.length})` : d.mode === "both" ? "ZIP herunterladen" : "PDF herunterladen"}</button>
+      <button class="primary" disabled={missing.length > 0 || downloading} title={missing.length ? "Es fehlt: " + missing.join(", ") : ""} onclick={doDownload}>{d.series ? `Serienbrief erzeugen (${d.seriesContacts.length})` : d.mode === "both" ? "ZIP herunterladen" : sheet ? "Adressblatt herunterladen" : "PDF herunterladen"}</button>
     {/snippet}
   </PdfPreview>
 </div>

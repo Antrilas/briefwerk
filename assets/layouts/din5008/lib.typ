@@ -194,9 +194,11 @@
   let font-size = 11pt
   let out = data.at("output", default: (:))
   let flat = out.at("flat", default: true)
+  // Adressblatt: nur Kopf, Anschrift, Infoblock, optional Betreff und Anlagen
+  let sheet = data.at("kind", default: "") == "sheet"
 
   set document(
-    title: data.subject,
+    title: if data.subject != "" { data.subject } else if sheet { "Adressblatt" } else { "" },
     author: if flat { () } else { data.sender.name },
     keywords: (),
   )
@@ -285,7 +287,11 @@
 
   // Betreff
   probe("subject")
-  block(below: 2 * line-height, text(weight: "semibold", data.subject))
+  if not sheet or data.subject != "" {
+    block(below: 2 * line-height, text(weight: "semibold", data.subject))
+  }
+
+  if not sheet {
 
   // Anrede
   if data.at("salutation", default: "") != "" {
@@ -310,6 +316,7 @@
     }
     lines-of((sig.at("name", default: ""), sig.at("title", default: "")))
   })
+  }
 
   // Anlagen und Verteiler
   let enclosures = data.at("enclosures", default: ())

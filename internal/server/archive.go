@@ -160,6 +160,7 @@ func (s *Server) renderModes(r *http.Request, l letter.Letter, modes []render.Mo
 func (s *Server) archiveEntry(r *http.Request, l letter.Letter, files []store.ArchiveFile, contactID *int64, typst, templateName string) store.ArchiveEntry {
 	snapshot, _ := json.Marshal(l)
 	return store.ArchiveEntry{
+		Kind:             l.Kind,
 		LetterDate:       l.Date,
 		Subject:          l.Subject,
 		Recipient:        strings.Join(l.Recipient.Lines, "\n"),

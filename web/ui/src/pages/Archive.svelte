@@ -148,7 +148,7 @@
   }
 
   async function remove() {
-    if (!confirm(`Archiveintrag Nr. ${detail.id} („${detail.subject}“) endgültig löschen? Die gespeicherten PDFs gehen dabei verloren.`)) return;
+    if (!confirm(`Archiveintrag Nr. ${detail.id} („${detail.subject || (detail.kind === "sheet" ? "Adressblatt" : "")}“) endgültig löschen? Die gespeicherten PDFs gehen dabei verloren.`)) return;
     try {
       await api.del(`archive/${detail.id}`);
       detail = null;
@@ -238,7 +238,7 @@
           <tr onclick={() => open(e)}>
             <td class="nowrap">{when(e.created_at)}</td>
             <td>{firstLines(e.recipient)}</td>
-            <td><strong>{e.subject}</strong>{#if e.series_id}<span class="tag series" title="Teil eines Serienbriefs">Serie</span>{/if}</td>
+            <td><strong>{e.subject || (e.kind === "sheet" ? "" : "–")}</strong>{#if e.kind === "sheet"}<span class="tag" title="Adressblatt für den Fensterumschlag">Adressblatt</span>{/if}{#if e.series_id}<span class="tag series" title="Teil eines Serienbriefs">Serie</span>{/if}</td>
             <td class="muted">{e.template_name || "–"}</td>
             <td class="nowrap">
               {#each e.files as f}<span class="tag">{modeLabel[f.mode]}</span>{/each}
@@ -264,7 +264,7 @@
       </div>
       <div>
         <div class="lbl">Betreff</div>
-        <div><strong>{detail.subject}</strong></div>
+        <div><strong>{detail.subject || "–"}</strong>{#if detail.kind === "sheet"} <span class="tag">Adressblatt</span>{/if}</div>
         <div class="lbl mt">Briefdatum · erzeugt</div>
         <div>{detail.letter_date} · {when(detail.created_at)}</div>
         <div class="lbl mt">Vorlage · Absender</div>

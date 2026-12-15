@@ -3,6 +3,19 @@
   import { api, debounce } from "../lib/api.js";
 
   let { contact = $bindable(), showExtras = true } = $props();
+
+  // PLZ-Hinweis (nur Warnung, keine Sperre): Deutschland 5 Ziffern, Polen 00-000
+  const land = $derived((contact.country ?? "").trim().toLowerCase());
+  const domestic = $derived(["", "de", "deu", "d", "deutschland", "germany", "bundesrepublik deutschland"].includes(land));
+  const poland = $derived(["pl", "pol", "polen", "poland", "polska"].includes(land));
+  const zip = $derived((contact.postcode ?? "").trim());
+  const zipHint = $derived(
+    !zip ? "" :
+    domestic && !/^\d{5}$/.test(zip) ? "Deutsche Postleitzahlen haben 5 Ziffern." :
+    poland && /^\d{5}$/.test(zip) ? "pl-fix" :
+    poland && !/^\d{2}-\d{3}$/.test(zip) ? "Polnische Postleitzahlen haben die Form 00-950." : ""
+  );
+  const fixPolish = () => (contact.postcode = zip.slice(0, 2) + "-" + zip.slice(2));
   let preview = $state(null);
   let tagText = $state((contact.tags ?? []).join(", "));
   let fieldRows = $state(Object.entries(contact.fields ?? {}).map(([k, v]) => ({ k, v })));
@@ -69,7 +82,12 @@
     </div>
     <div>
       <label for="cf-zip">PLZ</label>
-      <input id="cf-zip" bind:value={contact.postcode} inputmode="numeric" />
+      <input id="cf-zip" bind:value={contact.postcode} inputmode={domestic ? "numeric" : "text"} aria-describedby="cf-zip-hint" />
+      {#if zipHint === "pl-fix"}
+        <div id="cf-zip-hint" class="zip-hint small">Polnische PLZ schreibt man 00-950. <button type="button" class="link" onclick={fixPolish}>In {zip.slice(0, 2)}-{zip.slice(2)} ändern</button></div>
+      {:else if zipHint}
+        <div id="cf-zip-hint" class="zip-hint small">{zipHint}</div>
+      {/if}
     </div>
     <div class="span2">
       <label for="cf-city">Ort</label>
@@ -126,6 +144,7 @@
 </div></div>
 
 <style>
+  .zip-hint { color: var(--warn, #b26b00); margin-top: .2rem; }
   /* Layout richtet sich nach der verfügbaren Breite (Dialog oder schmales Formular) */
   .cq { container-type: inline-size; }
   .wrap { display: grid; grid-template-columns: 1fr 220px; gap: 1rem; align-items: start; }

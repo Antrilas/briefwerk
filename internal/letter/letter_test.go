@@ -14,6 +14,26 @@ func TestSampleIsValid(t *testing.T) {
 	}
 }
 
+func TestSheet(t *testing.T) {
+	l := Sample()
+	l.Kind = " Sheet "
+	l.Subject = ""
+	l.Normalize(time.Now())
+	if err := l.Validate(); err != nil {
+		t.Fatalf("Adressblatt ohne Betreff muss gültig sein: %v", err)
+	}
+	if l.Kind != KindSheet || l.Body != "" || l.Salutation != "" || l.Closing != "" || l.Signature.Name != "" || len(l.Copies) != 0 {
+		t.Errorf("Adressblatt enthält noch Brieftext: %+v", l)
+	}
+	if len(l.Enclosures) == 0 {
+		t.Error("Anlagen müssen beim Adressblatt erhalten bleiben")
+	}
+	l.Kind = "postkarte"
+	if err := l.Validate(); err == nil || !strings.Contains(err.Error(), "Briefart") {
+		t.Errorf("unbekannte Briefart nicht erkannt: %v", err)
+	}
+}
+
 func TestNormalizeDefaults(t *testing.T) {
 	l := Letter{Recipient: Recipient{Lines: []string{" A ", "", "B"}}}
 	l.Normalize(time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC))

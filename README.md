@@ -6,9 +6,9 @@ Briefwerk setzt Geschäfts- und Privatbriefe nach **DIN 5008** (Form A und B) mi
 [Typst](https://typst.app). Brieftexte werden in **Markdown** geschrieben, das
 Ergebnis ist ein archivtaugliches **PDF/A**.
 
-> **Status:** Phase 9. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen,
-> Brief-Editor mit Live-Vorschau, Archiv, Serienbrief, Backups und die Übergabe an
-> Paperless-ngx stehen.
+> **Status:** Phase 10. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen,
+> Brief-Editor mit Live-Vorschau, Archiv, Serienbrief, Adressblatt, Backups und die
+> Übergabe an Paperless-ngx stehen.
 
 ## Merkmale
 
@@ -35,6 +35,8 @@ Ergebnis ist ein archivtaugliches **PDF/A**.
   - Anschrift und Anrede werden nach DIN 5008 gebildet („Frau Dr. Anna Beispiel“,
     „Sehr geehrte Frau Dr. Beispiel,“, Auslandsanschrift mit Land in Großbuchstaben)
   - Suche tolerant gegenüber Umlauten (ü/ue), sortiert nach Häufigkeit der Verwendung
+  - Hinweis bei ungewöhnlichen Postleitzahlen (Deutschland 5 Ziffern, Polen `00-950`,
+    mit Umwandlung von `00950`); er warnt nur und sperrt nichts
   - neue Empfänger werden nach dem Erzeugen des PDFs zur Übernahme angeboten
   - Dubletten-Erkennung (auch bei „Str.“/„Straße“ oder „Müller“/„Mueller“)
   - Tags, eigene Felder (z. B. Kundennummer), Import und Export als vCard und CSV
@@ -57,6 +59,10 @@ Ergebnis ist ein archivtaugliches **PDF/A**.
   Empfänger oder beides. Für den beidseitigen Druck fügt Briefwerk auf Wunsch
   Leerseiten ein, damit jeder Brief auf einem neuen Blatt beginnt. Jeder Brief wird einzeln archiviert und ist im Archiv
   als Serie erkennbar. Fehlt bei einem Empfänger etwas, wird nichts erzeugt.
+- **Adressblatt:** eine Seite nur mit Briefkopf, Rücksendeangabe, Anschrift und
+  Infoblock, optional mit Betreff und Anlagen – zum Vorlegen vor ein Formular ohne
+  eigenes Adressfeld im Fensterumschlag (DL, C5 gefaltet oder C4). Die Anschrift
+  steht genau wie im Brief nach DIN 5008; das Adressblatt wird archiviert wie ein Brief.
 - **Archiv:** Jeder erzeugte Brief wird mit seinen PDFs, den Briefdaten,
   SHA-256-Prüfsummen und der Typst-Version abgelegt. Einträge sind unveränderlich
   (die Datenbank verhindert Änderungen); suchen, ansehen, herunterladen, löschen

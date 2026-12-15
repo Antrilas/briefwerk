@@ -211,7 +211,11 @@ func FileName(l letter.Letter) string {
 	if t, err := time.Parse("02.01.2006", l.Date); err == nil {
 		date = t.Format("2006-01-02")
 	}
-	name := unsafeName.ReplaceAllString(date+"_"+l.Subject, "-")
+	title := l.Subject
+	if strings.TrimSpace(title) == "" && l.Kind == letter.KindSheet && len(l.Recipient.Lines) > 0 {
+		title = "Adressblatt " + l.Recipient.Lines[0]
+	}
+	name := unsafeName.ReplaceAllString(date+"_"+title, "-")
 	name = strings.Trim(name, "-")
 	if r := []rune(name); len(r) > 80 {
 		name = string(r[:80])

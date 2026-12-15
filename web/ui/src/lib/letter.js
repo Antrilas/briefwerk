@@ -50,6 +50,7 @@ export function freshDraft() {
     senderId: null,
     recipient: null, // { contact, fromBook }
     series: false, // Serienbrief: Empfänger in seriesContacts
+    sheet: false, // Adressblatt: nur Anschrift (Fensterumschlag), kein Brieftext
     seriesContacts: [],
     seriesOutput: "print", // print | files | both
     duplex: false, // Druck-PDF: Leerseiten für beidseitigen Druck
@@ -129,6 +130,7 @@ export function missingFields(d, tpl, specs, { sender, recipient }) {
   const miss = [];
   if (!sender) miss.push("Absender");
   if (!recipient) miss.push("Empfänger");
+  if (d.sheet) return miss; // Adressblatt: keine Pflichtfelder der Vorlage
   for (const spec of specs) {
     const fc = tpl?.fields?.[spec.key] ?? spec.default;
     if (spec.key === "contact" || !fc.visible) continue;
@@ -189,7 +191,9 @@ export function letterVars(sender, recipientView) {
 export function buildLetter(d, tpl, sender, recipientView) {
   const s = sender;
   const f = (k) => fieldValue(d, tpl, k);
+  const sheet = !!d.sheet && !d.series;
   return {
+    ...(sheet ? { kind: "sheet" } : {}),
     layout: { name: d.layout, form: d.form, marks: d.marks, "ref-style": d.refStyle, "footer-every-page": d.footerEveryPage },
     sender: {
       name: s.name,
@@ -238,6 +242,7 @@ export function openAsDraft(draft, letter) {
     d.form = l.layout?.form ?? "B";
     d.refStyle = l.layout?.["ref-style"] ?? "block";
     d.templateId = l["template-id"] ?? null;
+    d.sheet = l.kind === "sheet";
   }
   d.date = today();
   localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
