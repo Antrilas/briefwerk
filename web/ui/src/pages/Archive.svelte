@@ -1,6 +1,7 @@
 <script>
   import { onMount } from "svelte";
-  import { api, uploadFile, debounce } from "../lib/api.js";
+  import { api, uploadFile, debounce, fetchArchiveFile, download } from "../lib/api.js";
+  import { euro, validUntil, stampRefundable, refundLabel, addressLines } from "../lib/postage.js";
   import { toast, toastError } from "../lib/toast.svelte.js";
   import { openAsDraft } from "../lib/letter.js";
   import Modal from "../components/Modal.svelte";
@@ -22,7 +23,33 @@
   let seriesFilter = $state("");
   let paperlessOn = $state(false);
   let sending = $state(false);
+  let postageOn = $state(false);
   let poll;
+
+  // Ausgabe einer Datei; bei Briefen mit Internetmarke zählt jede Ausgabe als Druck
+  async function getFile(f, view) {
+    try {
+      const r = await fetchArchiveFile(detail.id, f.id, (msg) =>
+        confirm(msg + "\n\nNur erneut ausgeben, wenn das erste Blatt nicht verschickt wird (z. B. Fehldruck). Der Nachdruck wird im Archiv vermerkt.\n\nTrotzdem erneut ausgeben?"));
+      if (!r) return;
+      if (view) window.open(URL.createObjectURL(r.blob), "_blank", "noopener");
+      else download(r.blob, r.filename);
+      if (detail.stamps?.length) detail = await api.get(`archive/${detail.id}`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function refund(st) {
+    if (!st.refund_status && !confirm(`Erstattung der Marke ${st.voucher_id} (${euro(st.price_cents)}) bei der Post beantragen?\n\nDie Marke darf danach nicht mehr verwendet werden – ein schon gedrucktes Blatt vernichten.`)) return;
+    try {
+      const r = await api.post(`postage/stamps/${st.id}/refund`);
+      toast(r.refund_status === "refunded" ? "Die Post hat die Marke erstattet" : r.refund_status === "rejected" ? "Die Post hat die Erstattung abgelehnt" : "Erstattung beantragt – Status später erneut abfragen");
+      detail = await api.get(`archive/${detail.id}`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
 
   async function load(more = false) {
     try {
@@ -53,7 +80,10 @@
   }
 
   onMount(() => {
-    api.get("version").then((v) => (paperlessOn = !!v.paperless)).catch(() => {});
+    api.get("version").then((v) => {
+      paperlessOn = !!v.paperless;
+      postageOn = !!v.postage;
+    }).catch(() => {});
     load();
     loadContactName();
     // Der Filter steht in der Adresse; Zurück/Vor und Links wirken sofort.
@@ -238,7 +268,7 @@
           <tr onclick={() => open(e)}>
             <td class="nowrap">{when(e.created_at)}</td>
             <td>{firstLines(e.recipient)}</td>
-            <td><strong>{e.subject || (e.kind === "sheet" ? "" : "–")}</strong>{#if e.kind === "sheet"}<span class="tag" title="Adressblatt für den Fensterumschlag">Adressblatt</span>{/if}{#if e.series_id}<span class="tag series" title="Teil eines Serienbriefs">Serie</span>{/if}</td>
+            <td><strong>{e.subject || (e.kind === "sheet" ? "" : "–")}</strong>{#if e.kind === "sheet"}<span class="tag" title="Adressblatt für den Fensterumschlag">Adressblatt</span>{/if}{#if e.series_id}<span class="tag series" title="Teil eines Serienbriefs">Serie</span>{/if}{#each e.stamps ?? [] as st}<span class="tag series" title="Internetmarke {st.product_name}, Sendungsnummer {st.voucher_id}">Porto {euro(st.price_cents)}</span>{/each}</td>
             <td class="muted">{e.template_name || "–"}</td>
             <td class="nowrap">
               {#each e.files as f}<span class="tag">{modeLabel[f.mode]}</span>{/each}
@@ -284,13 +314,48 @@
             <td><strong>{modeLabel[f.mode]}</strong><div class="muted small">PDF/A-{f.pdf_a.slice(2)} · {kb(f.size)}</div></td>
             <td class="hash"><span class="muted small">SHA-256</span><code>{f.sha256}</code></td>
             <td class="nowrap">
-              <a class="button" href="api/archive/{detail.id}/files/{f.id}" target="_blank" rel="noopener">Ansehen</a>
-              <a class="button" href="api/archive/{detail.id}/files/{f.id}?download=1" download={f.filename}>Herunterladen</a>
+              {#if detail.stamps?.length}
+                <button onclick={() => getFile(f, true)}>Ansehen</button>
+                <button onclick={() => getFile(f, false)}>Herunterladen</button>
+              {:else}
+                <a class="button" href="api/archive/{detail.id}/files/{f.id}" target="_blank" rel="noopener">Ansehen</a>
+                <a class="button" href="api/archive/{detail.id}/files/{f.id}?download=1" download={f.filename}>Herunterladen</a>
+              {/if}
             </td>
           </tr>
         {/each}
       </tbody>
     </table>
+    {#each detail.stamps ?? [] as st (st.id)}
+      <h3>Internetmarke</h3>
+      <div class="grid g2">
+        <div>
+          <div><strong>{st.product_name}</strong> · {euro(st.price_cents)}</div>
+          <div class="small">Gekauft {when(st.created_at)} · gültig bis {validUntil(st.created_at)}</div>
+          <div class="small">Sendungsnummer <code>{st.voucher_id}</code>{#if st.track_id} · international <code>{st.track_id}</code>{/if}</div>
+          <div class="muted small">Bestellung {st.shop_order_id}. Verfolgen: <a href="https://www.deutschepost.de/briefstatus" target="_blank" rel="noopener noreferrer">deutschepost.de/briefstatus</a></div>
+        </div>
+        <div>
+          <div class="lbl">An die Post übermittelt</div>
+          <div class="address small">{addressLines(st.receiver).join("\n")}</div>
+        </div>
+      </div>
+      <div class="small mt">
+        {#each st.prints as p, i}
+          <div class:warn={p.reprint}>{p.reprint ? "Nachdruck" : "Ausgegeben"} {when(p.printed_at)}</div>
+        {:else}
+          <div class="muted">Noch nicht ausgegeben.</div>
+        {/each}
+      </div>
+      <div class="plbox mt">
+        {#if st.refund_status}<span class="tag">{refundLabel[st.refund_status]}</span>{/if}
+        <span style="flex:1"></span>
+        {#if postageOn && (st.refund_status === "open" || stampRefundable(st))}
+          <button onclick={() => refund(st)}>{st.refund_status === "open" ? "Erstattungsstatus abfragen" : "Erstattung beantragen"}</button>
+        {/if}
+      </div>
+    {/each}
+
     {#if paperlessOn || detail.paperless}
       <h3>Paperless</h3>
       <div class="plbox">

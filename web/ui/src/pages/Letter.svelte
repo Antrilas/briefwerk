@@ -11,6 +11,7 @@
   import Modal from "../components/Modal.svelte";
   import MarkdownEditor from "../components/MarkdownEditor.svelte";
   import PdfPreview from "../components/PdfPreview.svelte";
+  import { euro, limits, liabilityHint, addressLines } from "../lib/postage.js";
 
   function loadDraft() {
     try {
@@ -32,13 +33,21 @@
   let manualPreview = $state(null);
   let previewIdx = $state(0); // Serienbrief: Vorschau für diesen Empfänger
   let paperlessOn = $state(false); // Paperless-Anbindung eingeschaltet (BRIEFWERK_PAPERLESS)
+  let postageOn = $state(false); // Porto per Internetmarke eingeschaltet (BRIEFWERK_PORTO)
+  let products = $state([]); // Briefprodukte von heute
+  let productsError = $state("");
+  let postageCheck = $state(null); // { receiver, problems }
+  let buy = $state(null); // Kaufbestätigung: { product, receiver, info, balance }
 
   const tpl = $derived(templates.find((t) => t.id === d.templateId) ?? null);
   const sender = $derived(senders.find((s) => s.id === d.senderId));
   const spec = $derived(Object.fromEntries(specs.map((s) => [s.key, s])));
 
   onMount(async () => {
-    api.get("version").then((v) => (paperlessOn = !!v.paperless)).catch(() => {});
+    api.get("version").then((v) => {
+      paperlessOn = !!v.paperless;
+      postageOn = !!v.postage;
+    }).catch(() => {});
     try {
       [senders, templates, { fields: specs, placeholders: placeholderDocs }] = await Promise.all([
         api.get("senders"), api.get("templates"), api.get("templates/fields"),
@@ -95,6 +104,34 @@
   const previewMissing = $derived(missing.filter((m) => ["Absender", "Empfänger", fieldLabel(tpl, spec.subject ?? { label: "Betreff" })].includes(m)));
   const letter = $derived(ready && sender ? buildLetter($state.snapshot(d), tpl, sender, recipientView) : null);
 
+  // Internetmarke: Produkte laden, Empfänger/Absender in Post-Feldern prüfen
+  const postageActive = $derived(postageOn && !d.series && !!d.postage?.on);
+  $effect(() => {
+    if (!postageActive || products.length || productsError) return;
+    api.get("postage/products").then((r) => (products = r.products)).catch((e) => (productsError = e.message));
+  });
+  const checkPostage = debounce(async (contact, sender) => {
+    try {
+      postageCheck = await api.post("postage/check", { contact, sender });
+    } catch (e) {
+      postageCheck = { problems: [e.message] };
+    }
+  }, 300);
+  $effect(() => {
+    if (!postageActive) {
+      postageCheck = null;
+      return;
+    }
+    const c = recipientView ? $state.snapshot(recipientView) : null;
+    checkPostage(c, sender?.postage_address ?? {});
+  });
+  const international = $derived(!!postageCheck?.receiver && postageCheck.receiver.country !== "DEU");
+  const offered = $derived(products.filter((p) => p.transport === (international ? "international" : "national")).sort((a, b) => a.price_cents - b.price_cents));
+  const product = $derived(offered.find((p) => p.code === d.postage?.product) ?? null);
+  const postageProblems = $derived(
+    postageActive ? [...(postageCheck?.problems ?? []), ...(recipientView ? [] : ["Empfänger fehlt"]), ...(product || d.postage?.stampId ? [] : ["Porto-Produkt wählen"])] : [],
+  );
+
   function chooseTemplate(t) {
     if (t.id === d.templateId) return;
     applyTemplate(d, t, tpl);
@@ -132,16 +169,32 @@
     }
   }
 
-  async function doDownload() {
+  // Mit Internetmarke: erst Kauf bestätigen lassen (Preis, Anschrift, Tagesstand)
+  async function askBuy() {
+    if (postageProblems.length) return toastError(new Error(postageProblems.join("\n")));
+    buy = { product: d.postage.stampId ? null : product, receiver: postageCheck.receiver, info: null, balance: null, balanceError: "" };
+    api.get("postage").then((i) => buy && (buy.info = i)).catch(() => {});
+    api.get("postage/balance").then((b) => buy && (buy.balance = b.balance_cents)).catch((e) => buy && (buy.balanceError = e.message));
+  }
+
+  async function doDownload(confirmed = false) {
     if (d.series) return doSeries();
+    if (postageActive && !confirmed) return askBuy();
+    const order = postageActive ? {
+      product_code: product?.code ?? 0, price_cents: product?.price_cents ?? 0,
+      sender: $state.snapshot(sender.postage_address), receiver: $state.snapshot(postageCheck.receiver),
+      stamp_id: d.postage.stampId ?? null,
+    } : null;
+    buy = null;
     downloading = true;
     try {
       const r = d.recipient;
       const contactId = r?.fromBook ? (r.contact.id ?? null) : null;
-      const { blob, filename, warnings, archiveId, paperless } = await createLetter(letter, $state.snapshot(d), d.mode, contactId, paperlessOn && !!d.paperless);
+      const { blob, filename, warnings, archiveId, paperless, stampId } = await createLetter(letter, $state.snapshot(d), d.mode, contactId, paperlessOn && !!d.paperless, order);
       download(blob, filename);
+      if (stampId) d.postage.stampId = null;
       const what = (sheet ? "Adressblatt: " : "") + { flat: "PDF (flach)", source: "PDF mit Quelldaten", both: "Beide PDFs (ZIP)" }[d.mode];
-      toast(`${what} erzeugt und im Archiv abgelegt (Nr. ${archiveId})` + (paperless ? ", geht an Paperless" : "") + (warnings.length ? "\n" + warnings.join("\n") : ""));
+      toast(`${what} ${stampId ? "mit Internetmarke " : ""}erzeugt und im Archiv abgelegt (Nr. ${archiveId})` + (paperless ? ", geht an Paperless" : "") + (warnings.length ? "\n" + warnings.join("\n") : ""));
       if (r?.fromBook && r.contact.id) {
         api.post(`contacts/${r.contact.id}/used`).catch(() => {});
       } else if (r && manualPreview) {
@@ -150,6 +203,7 @@
         offerSave = { contact: { ...c, preferred_template_id: null }, dups };
       }
     } catch (e) {
+      if (e.stampId) d.postage.stampId = e.stampId;
       toastError(e);
     } finally {
       downloading = false;
@@ -311,6 +365,37 @@
       <label class="check"><input type="radio" bind:group={d.form} value="A" /> Form A</label>
       <label class="check"><input type="checkbox" bind:checked={d.marks} /> Falz- und Lochmarken</label>
     </div>
+    {#if postageOn && !d.series}
+      <h3>Porto</h3>
+      <label class="check"><input type="checkbox" bind:checked={d.postage.on} /> Mit Internetmarke frankieren</label>
+      {#if d.postage.on}
+        <p class="muted small">Die Post druckt Rücksendeangabe, Marke und Anschrift gemeinsam; Briefwerk setzt den Block unverändert ins Anschriftfeld (Fensterumschlag). Gekauft wird erst beim Erzeugen, nach einer Bestätigung.</p>
+        {#if d.postage.stampId}
+          <p class="warn small">Eine schon gekaufte Marke wartet auf diesen Brief (der letzte Versuch schlug nach dem Kauf fehl). Sie wird beim nächsten Erzeugen verwendet – nicht erneut gekauft.
+            <button class="link" onclick={() => (d.postage.stampId = null)}>Nicht verwenden</button></p>
+        {:else}
+          {#if productsError}
+            <p class="err small">Produkte der Post nicht abrufbar: {productsError}</p>
+          {/if}
+          <select bind:value={d.postage.product} aria-label="Porto-Produkt">
+            <option value={null}>– Produkt wählen ({international ? "Ausland" : "Inland"}) –</option>
+            {#each offered as p (p.code)}
+              <option value={p.code}>{p.name} – {euro(p.price_cents)}</option>
+            {/each}
+          </select>
+          {#if product}
+            <p class="muted small">{limits(product) ? "Bis " + limits(product) + ". " : ""}{liabilityHint(product)}</p>
+          {/if}
+        {/if}
+        {#if postageCheck?.receiver}
+          <div class="small muted">An die Post geht: <span class="plain">{addressLines(postageCheck.receiver).join(" · ")}</span></div>
+        {/if}
+        {#each postageCheck?.problems ?? [] as p}
+          <p class="err small">{p}{#if p.startsWith("Absender")} – <a href="#/absender">Absender bearbeiten</a>{/if}</p>
+        {/each}
+      {/if}
+    {/if}
+
     <p class="muted small">* Pflichtfeld der Vorlage. Platzhalter wie <code>{"{{empfaenger.anrede}}"}</code> werden beim Erzeugen ersetzt.</p>
   </section>
 
@@ -334,10 +419,33 @@
       {#if paperlessOn}
         <label class="check small duplex" title="Den Brief nach dem Erzeugen an Paperless übergeben (Status im Archiv)"><input type="checkbox" bind:checked={d.paperless} /> an Paperless</label>
       {/if}
-      <button class="primary" disabled={missing.length > 0 || downloading} title={missing.length ? "Es fehlt: " + missing.join(", ") : ""} onclick={doDownload}>{d.series ? `Serienbrief erzeugen (${d.seriesContacts.length})` : d.mode === "both" ? "ZIP herunterladen" : sheet ? "Adressblatt herunterladen" : "PDF herunterladen"}</button>
+      <button class="primary" disabled={missing.length > 0 || postageProblems.length > 0 || downloading} title={[...missing, ...postageProblems].length ? "Es fehlt: " + [...missing, ...postageProblems].join(", ") : ""} onclick={() => doDownload()}>{d.series ? `Serienbrief erzeugen (${d.seriesContacts.length})` : postageActive ? "Frankieren und herunterladen" : d.mode === "both" ? "ZIP herunterladen" : sheet ? "Adressblatt herunterladen" : "PDF herunterladen"}</button>
     {/snippet}
   </PdfPreview>
 </div>
+
+{#if buy}
+  <Modal title="Internetmarke kaufen?" onclose={() => (buy = null)}>
+    {#if buy.product}
+      <p><strong>{buy.product.name}</strong> für <strong>{euro(buy.product.price_cents)}</strong></p>
+    {:else}
+      <p>Schon gekaufte Marke verwenden – es wird nichts neu gekauft.</p>
+    {/if}
+    <div class="address card">{addressLines(buy.receiver).join("\n")}</div>
+    <p class="small muted">
+      {#if buy.balance !== null}Guthaben der Portokasse: {euro(buy.balance)}.{:else if buy.balanceError}Guthaben nicht abrufbar: {buy.balanceError}.{:else}Guthaben wird abgefragt …{/if}
+      {#if buy.info}Heute gekauft: {euro(buy.info.spent_today_cents)} von {euro(buy.info.daily_limit_cents)} Tageslimit.{/if}
+    </p>
+    <p class="small">Jede Marke darf nur einmal verwendet werden. Ein Nachdruck aus dem Archiv ist nur nach Rückfrage möglich. Erstatten lässt sich die Marke innerhalb von 14 Tagen im Archiv; ob erstattet wird, entscheidet die Post.</p>
+    {#if buy.product && buy.balance !== null && buy.balance < buy.product.price_cents}
+      <p class="err small">Das Guthaben reicht nicht – bitte die Portokasse aufladen.</p>
+    {/if}
+    {#snippet footer()}
+      <button onclick={() => (buy = null)}>Abbrechen</button>
+      <button class="primary" onclick={() => doDownload(true)}>{buy.product ? `Für ${euro(buy.product.price_cents)} kaufen und erzeugen` : "Brief erzeugen"}</button>
+    {/snippet}
+  </Modal>
+{/if}
 
 {#if offerSave}
   <Modal title="Empfänger ins Adressbuch übernehmen?" onclose={() => (offerSave = null)}>
@@ -382,6 +490,7 @@
   .edit { margin-left: .4rem; }
   .resolved { color: var(--muted); margin-top: .15rem; white-space: pre-line; overflow: hidden; text-overflow: ellipsis; }
   textarea[readonly], input[readonly] { background: var(--soft); color: var(--muted); }
+  .plain { color: var(--fg); }
   .dup { display: flex; justify-content: space-between; gap: 1rem; font-size: .9rem; padding: .3rem 0; }
   @media (max-width: 900px) {
     .letter { grid-template-columns: 1fr; height: auto; }

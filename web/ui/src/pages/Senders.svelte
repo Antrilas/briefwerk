@@ -8,12 +8,16 @@
   let editing = $state(null);
   let footerText = $state(["", "", "", ""]);
   let saving = $state(false);
+  let postageOn = $state(false);
+  let postageProblems = $state([]);
 
   const empty = () => ({
     label: "", name: "", tagline: "", return_line: "", footer: [], contact_person: "", phone: "",
     email: "", website: "", logo_image_id: null, signature_image_id: null, signature_name: "",
     signature_title: "", signature_company: "", is_default: false,
+    postage_address: emptyPostal(),
   });
+  const emptyPostal = () => ({ name: "", additional_name: "", street: "", extra: "", postcode: "", city: "", country: "DEU" });
 
   async function load() {
     try {
@@ -22,10 +26,35 @@
       toastError(e);
     }
   }
-  onMount(load);
+  onMount(() => {
+    load();
+    api.get("version").then((v) => (postageOn = !!v.postage)).catch(() => {});
+  });
+
+  // Anschrift für die Internetmarke gegen die Grenzen der Post prüfen
+  $effect(() => {
+    const a = editing && postageOn ? $state.snapshot(editing.postage_address) : null;
+    if (!a || !Object.entries(a).some(([k, v]) => k !== "country" && v)) return void (postageProblems = []);
+    api.post("postage/check", { sender: a }).then((r) => (postageProblems = r.problems)).catch(() => {});
+  });
+
+  function fillPostal() {
+    const a = editing.postage_address;
+    a.name ||= editing.name;
+    // Zeile unter dem Namen, z. B. "Musterweg 12 · 12345 Musterstadt"
+    const parts = editing.tagline.split(/\s*[·|,]\s*/).filter(Boolean);
+    const zip = parts.findIndex((p) => /^\d{5}\s/.test(p));
+    if (zip > 0) {
+      a.street ||= parts[zip - 1];
+      a.postcode ||= parts[zip].slice(0, 5);
+      a.city ||= parts[zip].slice(6).trim();
+    }
+  }
 
   function open(p) {
     editing = structuredClone($state.snapshot(p ?? empty()));
+    editing.postage_address = { ...emptyPostal(), ...(editing.postage_address ?? {}) };
+    if (!editing.postage_address.country) editing.postage_address.country = "DEU";
     footerText = [0, 1, 2, 3].map((i) => (editing.footer[i] ?? []).join("\n"));
   }
 
@@ -154,6 +183,22 @@
         </div>
       </div>
     </div>
+
+    {#if postageOn}
+      <h3>Anschrift für die Internetmarke</h3>
+      <p class="muted small">Die Post druckt daraus die Rücksendeangabe über der Marke. Grenzen der Post: Name 50, Firma 40, Straße 50, Zusatz 60, Ort 40 Zeichen.
+        <button type="button" class="link" onclick={fillPostal}>Aus dem Briefkopf übernehmen</button></p>
+      <div class="grid g3">
+        <div><label for="s-pn">Name</label><input id="s-pn" maxlength="50" bind:value={editing.postage_address.name} /></div>
+        <div><label for="s-pa">Firma (optional)</label><input id="s-pa" maxlength="40" bind:value={editing.postage_address.additional_name} /></div>
+        <div><label for="s-ps">Straße und Hausnummer</label><input id="s-ps" maxlength="50" bind:value={editing.postage_address.street} /></div>
+        <div><label for="s-pe">Adresszusatz (optional)</label><input id="s-pe" maxlength="60" bind:value={editing.postage_address.extra} /></div>
+        <div><label for="s-pz">PLZ</label><input id="s-pz" bind:value={editing.postage_address.postcode} /></div>
+        <div><label for="s-pc">Ort</label><input id="s-pc" maxlength="40" bind:value={editing.postage_address.city} /></div>
+        <div><label for="s-pl">Land (ISO-3, z. B. DEU)</label><input id="s-pl" maxlength="3" bind:value={editing.postage_address.country} /></div>
+      </div>
+      {#each postageProblems as p}<p class="err small">{p}</p>{/each}
+    {/if}
 
     <h3>Kontaktdaten für den Infoblock</h3>
     <div class="grid g4">

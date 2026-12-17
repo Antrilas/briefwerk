@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"briefwerk/internal/internetmarke"
 	"briefwerk/internal/letter"
 	"briefwerk/internal/paperless"
 	"briefwerk/internal/render"
@@ -43,6 +44,15 @@ type config struct {
 	PaperlessToken   string
 	PaperlessTags    string
 	PaperlessDocType string
+	// INTERNETMARKE: nur mit BRIEFWERK_PORTO=on aktiv
+	Porto            bool
+	PortoAPIKey      string
+	PortoAPISecret   string
+	PortoUser        string
+	PortoPassword    string
+	PortoLimit       string // Euro pro Tag
+	PortoBaseURL     string // nur für Tests
+	PortoProductsURL string // nur für Tests
 }
 
 func loadConfig() config {
@@ -59,6 +69,14 @@ func loadConfig() config {
 		PaperlessToken:   envSecret("BRIEFWERK_PAPERLESS_TOKEN"),
 		PaperlessTags:    os.Getenv("BRIEFWERK_PAPERLESS_TAGS"),
 		PaperlessDocType: os.Getenv("BRIEFWERK_PAPERLESS_DOCUMENT_TYPE"),
+		Porto:            envBool("BRIEFWERK_PORTO"),
+		PortoAPIKey:      envSecret("BRIEFWERK_PORTO_API_KEY"),
+		PortoAPISecret:   envSecret("BRIEFWERK_PORTO_API_SECRET"),
+		PortoUser:        envSecret("BRIEFWERK_PORTO_USER"),
+		PortoPassword:    envSecret("BRIEFWERK_PORTO_PASSWORD"),
+		PortoLimit:       os.Getenv("BRIEFWERK_PORTO_LIMIT"),
+		PortoBaseURL:     os.Getenv("BRIEFWERK_PORTO_BASE_URL"),
+		PortoProductsURL: os.Getenv("BRIEFWERK_PORTO_PRODUCTS_URL"),
 	}
 }
 
@@ -106,6 +124,29 @@ func paperlessClient(cfg config) (*paperless.Client, error) {
 		return nil, fmt.Errorf("BRIEFWERK_PAPERLESS=on, aber: %w (BRIEFWERK_PAPERLESS_URL und BRIEFWERK_PAPERLESS_TOKEN prüfen)", err)
 	}
 	return c, nil
+}
+
+// postage: ausgeschaltet → nil; eingeschaltet, aber unvollständig → Fehler.
+func postage(cfg config) (*server.Postage, error) {
+	if !cfg.Porto {
+		return nil, nil
+	}
+	limit := 20.0
+	if v := strings.TrimSpace(cfg.PortoLimit); v != "" {
+		f, err := strconv.ParseFloat(strings.Replace(v, ",", ".", 1), 64)
+		if err != nil || f <= 0 || f > 1000 {
+			return nil, fmt.Errorf("BRIEFWERK_PORTO_LIMIT: Betrag in Euro zwischen 0 und 1000 angeben, z. B. 20")
+		}
+		limit = f
+	}
+	c, err := internetmarke.New(internetmarke.Config{
+		ClientID: cfg.PortoAPIKey, ClientSecret: cfg.PortoAPISecret, Username: cfg.PortoUser, Password: cfg.PortoPassword,
+		BaseURL: cfg.PortoBaseURL, ProductsURL: cfg.PortoProductsURL,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("BRIEFWERK_PORTO=on, aber: %w (BRIEFWERK_PORTO_API_KEY, _API_SECRET, _USER, _PASSWORD prüfen)", err)
+	}
+	return &server.Postage{IM: c, DailyLimitCents: int(limit*100 + 0.5)}, nil
 }
 
 func main() {
@@ -181,6 +222,13 @@ func serve() error {
 	} else if cfg.PaperlessURL != "" {
 		log.Info("Paperless-Adresse gesetzt, Anbindung aber ausgeschaltet (BRIEFWERK_PAPERLESS=on fehlt)")
 	}
+	pg, err := postage(cfg)
+	if err != nil {
+		return err
+	}
+	if pg != nil {
+		log.Info("Porto per Internetmarke eingeschaltet", "tageslimit_cent", pg.DailyLimitCents)
+	}
 	if v, err := rd.TypstVersion(ctx); err != nil {
 		log.Warn("Typst nicht gefunden – PDF-Erzeugung schlägt fehl", "pfad", cfg.Typst, "err", err)
 	} else {
@@ -192,6 +240,7 @@ func serve() error {
 		Handler: (&server.Server{
 			Store: st, Renderer: rd, Version: version, Log: log, Location: loc,
 			DBPath: dbPath, BackupDir: backupDir(cfg), BackupKeep: cfg.BackupKeep, Paperless: pl,
+			Postage: pg,
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

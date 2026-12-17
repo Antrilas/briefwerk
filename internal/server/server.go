@@ -37,6 +37,8 @@ type Server struct {
 	// Paperless: Übergabe an Paperless-ngx; nil = ausgeschaltet
 	Paperless *paperless.Client
 	pq        chan paperlessJob
+	// Postage: Porto per INTERNETMARKE; nil = ausgeschaltet
+	Postage *Postage
 }
 
 func (s *Server) Handler() http.Handler {
@@ -52,6 +54,7 @@ func (s *Server) Handler() http.Handler {
 	s.routesArchive(mux)
 	s.routesSystem(mux)
 	s.routesPaperless(mux)
+	s.routesPostage(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("unbekannter API-Pfad"))
 	})
@@ -97,7 +100,7 @@ func (s *Server) version(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		typst = "nicht gefunden"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"briefwerk": s.Version, "typst": typst, "paperless": s.Paperless != nil})
+	writeJSON(w, http.StatusOK, map[string]any{"briefwerk": s.Version, "typst": typst, "paperless": s.Paperless != nil, "postage": s.Postage != nil})
 }
 
 func (s *Server) sample(w http.ResponseWriter, r *http.Request) {

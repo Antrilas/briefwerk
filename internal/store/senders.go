@@ -27,9 +27,11 @@ type SenderProfile struct {
 	SignatureName    string     `json:"signature_name"`
 	SignatureTitle   string     `json:"signature_title"`
 	SignatureCompany string     `json:"signature_company"`
-	IsDefault        bool       `json:"is_default"`
-	CreatedAt        string     `json:"created_at,omitempty"`
-	UpdatedAt        string     `json:"updated_at,omitempty"`
+	// PostageAddress: Absender in Feldern für die Internetmarke.
+	PostageAddress PostalAddress `json:"postage_address"`
+	IsDefault      bool          `json:"is_default"`
+	CreatedAt      string        `json:"created_at,omitempty"`
+	UpdatedAt      string        `json:"updated_at,omitempty"`
 	// Placeholders: Werte für {{absender.…}} (berechnet, wird nicht gespeichert).
 	Placeholders map[string]string `json:"placeholders,omitempty"`
 }
@@ -55,6 +57,7 @@ func (p *SenderProfile) normalize() error {
 		&p.Phone, &p.Email, &p.Website, &p.SignatureName, &p.SignatureTitle, &p.SignatureCompany} {
 		*f = strings.TrimSpace(*f)
 	}
+	p.PostageAddress.Normalize()
 	cols := [][]string{}
 	for _, col := range p.Footer {
 		lines := []string{}
@@ -86,18 +89,19 @@ func (p *SenderProfile) normalize() error {
 
 const senderCols = `id, label, name, tagline, return_line, footer, contact_person, phone, email,
 	website, logo_image_id, signature_image_id, signature_name, signature_title, signature_company,
-	is_default, created_at, updated_at`
+	is_default, created_at, updated_at, postage_address`
 
 func scanSender(row interface{ Scan(...any) error }) (SenderProfile, error) {
 	var p SenderProfile
-	var footer string
+	var footer, postage string
 	err := row.Scan(&p.ID, &p.Label, &p.Name, &p.Tagline, &p.ReturnLine, &footer, &p.ContactPerson,
 		&p.Phone, &p.Email, &p.Website, &p.LogoImageID, &p.SignatureImageID, &p.SignatureName,
-		&p.SignatureTitle, &p.SignatureCompany, &p.IsDefault, &p.CreatedAt, &p.UpdatedAt)
+		&p.SignatureTitle, &p.SignatureCompany, &p.IsDefault, &p.CreatedAt, &p.UpdatedAt, &postage)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
 	json.Unmarshal([]byte(footer), &p.Footer)
+	json.Unmarshal([]byte(postage), &p.PostageAddress)
 	if p.Footer == nil {
 		p.Footer = [][]string{}
 	}
@@ -132,9 +136,10 @@ func (s *Store) SaveSender(ctx context.Context, p *SenderProfile) error {
 		return err
 	}
 	footer, _ := json.Marshal(p.Footer)
+	postage, _ := json.Marshal(p.PostageAddress)
 	vals := []any{p.Label, p.Name, p.Tagline, p.ReturnLine, string(footer), p.ContactPerson, p.Phone,
 		p.Email, p.Website, p.LogoImageID, p.SignatureImageID, p.SignatureName, p.SignatureTitle,
-		p.SignatureCompany}
+		p.SignatureCompany, string(postage)}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -143,8 +148,8 @@ func (s *Store) SaveSender(ctx context.Context, p *SenderProfile) error {
 	if p.ID == 0 {
 		res, err := tx.ExecContext(ctx, `INSERT INTO sender_profiles (label, name, tagline, return_line,
 			footer, contact_person, phone, email, website, logo_image_id, signature_image_id,
-			signature_name, signature_title, signature_company, is_default)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, NOT EXISTS (SELECT 1 FROM sender_profiles))`, vals...)
+			signature_name, signature_title, signature_company, postage_address, is_default)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, NOT EXISTS (SELECT 1 FROM sender_profiles))`, vals...)
 		if err != nil {
 			return err
 		}
@@ -152,7 +157,7 @@ func (s *Store) SaveSender(ctx context.Context, p *SenderProfile) error {
 	} else {
 		res, err := tx.ExecContext(ctx, `UPDATE sender_profiles SET label=?, name=?, tagline=?,
 			return_line=?, footer=?, contact_person=?, phone=?, email=?, website=?, logo_image_id=?,
-			signature_image_id=?, signature_name=?, signature_title=?, signature_company=?,
+			signature_image_id=?, signature_name=?, signature_title=?, signature_company=?, postage_address=?,
 			updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?`, append(vals, p.ID)...)
 		if err != nil {
 			return err

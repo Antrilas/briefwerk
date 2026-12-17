@@ -94,7 +94,36 @@
   )
 }
 
+// Internetmarke mit Anschrift: ersetzt Rücksendeangabe und Anschrift. Das
+// Bild der Post wird nie skaliert (Breite = Originalbreite bei 300 dpi).
+#let postage-left = 22.5mm
+#let postage-top = 5mm
+#let postage-placeholder = (width: 75mm, height: 35mm)
+
+#let postage-block(p, geo) = {
+  place(top + left, dx: postage-left, dy: geo.address-top + postage-top, {
+    probe("postage")
+    if p.at("image", default: none) != none {
+      image(p.image, width: p.at("width-mm") * 1mm)
+    } else {
+      box(
+        width: postage-placeholder.width,
+        height: postage-placeholder.height,
+        stroke: (paint: luma(150), thickness: 0.6pt, dash: "dashed"),
+        inset: 3mm,
+        align(center + horizon, text(size: 9pt, fill: luma(110))[
+          *Internetmarke mit Anschrift*\
+          wird beim Erstellen gekauft und hier\
+          in Originalgröße eingesetzt
+        ]),
+      )
+    }
+  })
+}
+
 #let address-block(data, geo) = {
+  let p = data.at("postage", default: none)
+  if p != none { return postage-block(p, geo) }
   let r = data.recipient
   let ret = data.sender.at("return-line", default: none)
   let notes = r.at("notes", default: ())
@@ -276,6 +305,13 @@
   // Beginn des Brieftextes: zwei Leerzeilen unter Anschriftfeld bzw. Infoblock
   context {
     let address-end = geo.address-top + note-zone-height + address-zone-height
+    let postage = data.at("postage", default: none)
+    if postage != none {
+      // eine hohe Marke (lange Anschrift) darf nicht in den Betreff ragen
+      let h = postage.at("height-mm", default: none)
+      let h = if h == none { postage-placeholder.height } else { h * 1mm }
+      address-end = calc.max(address-end.to-absolute(), (geo.address-top + postage-top + h).to-absolute())
+    }
     let info-end = if ref-line {
       geo.ref-line + 2 * line-height
     } else {

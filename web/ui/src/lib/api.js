@@ -57,15 +57,18 @@ export async function renderLetter(letter, mode = "flat") {
  * Erzeugt einen Brief, archiviert ihn und liefert die Datei(en):
  * {blob, filename, warnings, archiveId}. mode: flat | source | both (ZIP).
  */
-export async function createLetter(letter, draft, mode, contactId = null, paperless = false) {
+export async function createLetter(letter, draft, mode, contactId = null, paperless = false, postage = null) {
   const res = await fetch("api/letters", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ letter, draft, mode, contact_id: contactId, paperless }),
+    body: JSON.stringify({ letter, draft, mode, contact_id: contactId, paperless, postage }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(data.error);
+    const err = new Error(data.error);
+    // Marke gekauft, Brief aber nicht erzeugt: beim nächsten Versuch diese Marke nehmen
+    err.stampId = Number(res.headers.get("X-Briefwerk-Stamp-Id")) || null;
+    throw err;
   }
   const m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
   let warnings = [];
@@ -78,7 +81,29 @@ export async function createLetter(letter, draft, mode, contactId = null, paperl
     warnings,
     archiveId: Number(res.headers.get("X-Briefwerk-Archive-Id")) || null,
     paperless: res.headers.get("X-Briefwerk-Paperless") === "1",
+    stampId: Number(res.headers.get("X-Briefwerk-Stamp-Id")) || null,
   };
+}
+
+/**
+ * Archivierte Datei ausgeben. Bei Briefen mit Internetmarke ist ein zweiter
+ * Abruf ein Nachdruck: der Server verlangt dann reprint=1 (weiche Sperre).
+ * confirmReprint(message) entscheidet; liefert false, wenn abgebrochen.
+ */
+export async function fetchArchiveFile(archiveId, fileId, confirmReprint) {
+  const url = `api/archive/${archiveId}/files/${fileId}?download=1`;
+  let res = await fetch(url);
+  if (res.status === 409) {
+    const data = await res.json().catch(() => ({}));
+    if (!data.reprint_required || !confirmReprint(data.error)) return false;
+    res = await fetch(url + "&reprint=1");
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(data.error);
+  }
+  const m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+  return { blob: await res.blob(), filename: m ? m[1] : "brief.pdf" };
 }
 
 /**

@@ -37,6 +37,8 @@ type letterRequest struct {
 	ContactID *int64          `json:"contact_id"`
 	SeriesID  *string         `json:"series_id"`
 	Paperless bool            `json:"paperless"` // nach dem Archivieren an Paperless senden
+	// Postage: mit Internetmarke frankieren (kauft eine Marke)
+	Postage *postageOrder `json:"postage"`
 }
 
 // Datei-Zusätze im Modus "beide"
@@ -67,9 +69,42 @@ func (s *Server) createLetter(w http.ResponseWriter, r *http.Request) {
 	}
 
 	defer debug.FreeOSMemory()
+	var stamp *store.Stamp
+	if req.Postage != nil {
+		if l.Layout.Name != "" && l.Layout.Name != render.DefaultLayout {
+			writeError(w, http.StatusUnprocessableEntity, errors.New("Internetmarken gibt es nur mit dem eingebauten Layout"))
+			return
+		}
+		// Probelauf mit Platzhalter: Fehler im Brief zeigen sich vor dem Kauf
+		l.Postage = &letter.Postage{Placeholder: true}
+		if _, err := s.Renderer.Render(r.Context(), l, render.ModeFlat); err != nil {
+			s.renderFailed(w, err)
+			return
+		}
+		st, err := s.obtainStamp(r.Context(), req.Postage)
+		if err != nil {
+			var pe *postageError
+			if errors.As(err, &pe) {
+				writeError(w, pe.status, pe.err)
+			} else {
+				s.Log.Error("Porto", "err", err)
+				writeError(w, http.StatusInternalServerError, err)
+			}
+			return
+		}
+		if err := applyStamp(&l, st); err != nil {
+			writeError(w, http.StatusBadGateway, err)
+			return
+		}
+		stamp = st
+		w.Header().Set("X-Briefwerk-Stamp-Id", strconv.FormatInt(st.ID, 10))
+	}
 	base := strings.TrimSuffix(FileName(l), ".pdf")
 	files, err := s.renderModes(r, l, modes, base)
 	if err != nil {
+		if stamp != nil {
+			err = fmt.Errorf("%w (die Marke %s ist gekauft und gespeichert; beim nächsten Versuch wird sie verwendet)", err, stamp.VoucherID)
+		}
 		s.renderFailed(w, err)
 		return
 	}
@@ -87,6 +122,11 @@ func (s *Server) createLetter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Log.Info("Brief archiviert", "id", e.ID, "dateien", len(files))
+	if stamp != nil {
+		if err := errors.Join(s.Store.LinkStamp(r.Context(), stamp.ID, e.ID), s.Store.AddStampPrint(r.Context(), stamp.ID, false)); err != nil {
+			s.Log.Error("Marke dem Brief zuordnen", "marke", stamp.ID, "archiv", e.ID, "err", err)
+		}
+	}
 
 	h := w.Header()
 	if req.Paperless {
@@ -186,6 +226,10 @@ func (s *Server) prepareLetter(w http.ResponseWriter, r *http.Request, raw []byt
 		return l, false
 	}
 	l.Normalize(time.Now().In(s.Location))
+	if l.Postage != nil {
+		// Bild und Maße setzt nur der Server beim Kauf
+		l.Postage = &letter.Postage{Placeholder: true}
+	}
 	if err := l.Validate(); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return l, false
@@ -262,6 +306,10 @@ func (s *Server) archiveFile(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	ok, stamped := s.stampPrintCheck(w, r, id)
+	if !ok {
+		return
+	}
 	disposition := "inline"
 	if r.URL.Query().Get("download") == "1" {
 		disposition = "attachment"
@@ -269,7 +317,12 @@ func (s *Server) archiveFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", disposition+`; filename="`+f.Filename+`"`)
 	w.Header().Set("X-Briefwerk-SHA256", f.SHA256)
-	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
+	if stamped {
+		// jede Ausgabe zählt als Druck: nicht im Browser zwischenspeichern
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
+	}
 	w.Write(f.Data)
 }
 

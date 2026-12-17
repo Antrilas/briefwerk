@@ -33,6 +33,7 @@ type ArchiveEntry struct {
 	Letter           json.RawMessage  `json:"letter,omitempty"` // nur in der Einzelansicht
 	Draft            json.RawMessage  `json:"draft,omitempty"`
 	Paperless        *PaperlessUpload `json:"paperless,omitempty"` // letzte Übergabe
+	Stamps           []Stamp          `json:"stamps,omitempty"`    // gedruckte Internetmarken
 }
 
 // ArchiveFile ist ein PDF eines Archiveintrags (flach und/oder mit Quelldaten).
@@ -200,6 +201,9 @@ func (s *Store) Archive(ctx context.Context, q ArchiveQuery) ([]ArchiveEntry, in
 	}
 	for i := range out {
 		out[i].Paperless = pl[out[i].ID]
+		if out[i].Stamps, err = s.Stamps(ctx, &out[i].ID, 0); err != nil {
+			return nil, 0, err
+		}
 	}
 	return out, total, nil
 }
@@ -235,7 +239,11 @@ func (s *Store) ArchiveEntry(ctx context.Context, id int64) (ArchiveEntry, error
 		return e, err
 	}
 	pl, err := s.latestPaperless(ctx, []int64{id})
+	if err != nil {
+		return e, err
+	}
 	e.Paperless = pl[id]
+	e.Stamps, err = s.Stamps(ctx, &id, 0)
 	return e, err
 }
 

@@ -63,6 +63,8 @@ export function freshDraft() {
     layout: "din5008",
     footerEveryPage: false,
     mode: "flat",
+    // Internetmarke: on, Produktcode; stampId = gekaufte, noch nicht gedruckte Marke
+    postage: { on: false, product: null, stampId: null },
   };
 }
 
@@ -219,6 +221,8 @@ export function buildLetter(d, tpl, sender, recipientView) {
     copies: lines(f("copies")),
     vars: letterVars(s, recipientView),
     ...(tpl?.id ? { "template-id": tpl.id } : {}),
+    // Platzhalter in der Vorschau; die Marke setzt der Server beim Kauf ein
+    ...(d.postage?.on && !d.series ? { postage: { placeholder: true } } : {}),
   };
 }
 
@@ -231,6 +235,8 @@ export function openAsDraft(draft, letter) {
   let d;
   if (draft && typeof draft === "object" && draft.fields) {
     d = migrateDraft(draft);
+    // eine gekaufte Marke gehört zum archivierten Brief, nie zum neuen
+    d.postage = { ...d.postage, stampId: null };
   } else {
     d = freshDraft();
     const l = letter || {};

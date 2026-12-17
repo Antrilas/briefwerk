@@ -2,14 +2,29 @@
   import { onMount } from "svelte";
   import { api } from "../lib/api.js";
   import { toast, toastError } from "../lib/toast.svelte.js";
+  import { euro, refundLabel } from "../lib/postage.js";
 
   let info = $state(null);
   let busy = $state(false);
+  let postage = $state(null); // { enabled, daily_limit_cents, spent_today_cents }
+  let stamps = $state([]);
+  let balance = $state(null);
 
   async function load() {
     try {
       info = await api.get("system");
+      postage = await api.get("postage");
+      if (postage.enabled) stamps = (await api.get("postage/stamps")).stamps;
     } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function checkBalance() {
+    try {
+      balance = euro((await api.get("postage/balance")).balance_cents);
+    } catch (e) {
+      balance = null;
       toastError(e);
     }
   }
@@ -76,6 +91,38 @@
         <p class="muted small">
           Ausgeschaltet. Einschalten mit <code>BRIEFWERK_PAPERLESS=on</code>, <code>BRIEFWERK_PAPERLESS_URL</code> und
           <code>BRIEFWERK_PAPERLESS_TOKEN</code> (siehe README).
+        </p>
+      {/if}
+    </section>
+
+    <section class="card mt">
+      <h3>Porto (Internetmarke)</h3>
+      {#if postage?.enabled}
+        <table class="kv">
+          <tbody>
+            <tr><td>Status</td><td>eingeschaltet</td></tr>
+            <tr><td>Heute gekauft</td><td>{euro(postage.spent_today_cents)} von {euro(postage.daily_limit_cents)} Tageslimit</td></tr>
+            <tr><td>Guthaben</td><td>{#if balance}{balance}{:else}<button class="link" onclick={checkBalance}>Portokasse abfragen</button>{/if}</td></tr>
+          </tbody>
+        </table>
+        {#if stamps.length}
+          <table class="kv mt">
+            <tbody>
+              {#each stamps.slice(0, 10) as st (st.id)}
+                <tr>
+                  <td class="nowrap">{when(st.created_at)}</td>
+                  <td>{st.product_name} · {euro(st.price_cents)} · <code>{st.voucher_id}</code>
+                    {#if st.refund_status}<span class="tag">{refundLabel[st.refund_status]}</span>{/if}
+                    {#if st.archive_id}<a class="small" href="#/archiv">Archiv Nr. {st.archive_id}</a>{:else if st.prints.length}<span class="muted small"> – ausgegeben, Archiveintrag gelöscht</span>{:else if !st.refund_status}<span class="warn"> – keinem Brief zugeordnet (Brief erneut erzeugen oder erstatten)</span>{/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+      {:else}
+        <p class="muted small">
+          Ausgeschaltet. Einschalten mit <code>BRIEFWERK_PORTO=on</code> und den Zugangsdaten der App und der Portokasse (siehe README).
         </p>
       {/if}
     </section>

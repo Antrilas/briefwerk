@@ -41,6 +41,10 @@ type Letter struct {
 	Signature  Signature  `json:"signature"`
 	Enclosures []string   `json:"enclosures"`
 	Copies     []string   `json:"copies"`
+	// Postage: Internetmarke mit Anschrift statt Rücksendeangabe und
+	// Anschrift. Nur der Server setzt ein Bild; vom Aufrufer zählt nur
+	// "vorhanden" (dann zeigt die Vorschau einen Platzhalter).
+	Postage *Postage `json:"postage,omitempty"`
 	// Vars sind die Werte für Platzhalter wie {{empfaenger.anrede}}. Sie
 	// werden in Normalize eingesetzt und danach verworfen.
 	Vars map[string]string `json:"vars,omitempty"`
@@ -84,6 +88,14 @@ type Sender struct {
 type Recipient struct {
 	Notes []string `json:"notes"`
 	Lines []string `json:"lines"`
+}
+
+// Postage ist die gedruckte Internetmarke (PNG in Originalgröße).
+type Postage struct {
+	Placeholder bool    `json:"placeholder,omitempty"`
+	Image       string  `json:"image,omitempty"` // Pfad für Typst
+	Width       float64 `json:"width-mm,omitempty"`
+	Height      float64 `json:"height-mm,omitempty"`
 }
 
 type InfoItem struct {

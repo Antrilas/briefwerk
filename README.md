@@ -6,9 +6,9 @@ Briefwerk setzt Geschäfts- und Privatbriefe nach **DIN 5008** (Form A und B) mi
 [Typst](https://typst.app). Brieftexte werden in **Markdown** geschrieben, das
 Ergebnis ist ein archivtaugliches **PDF/A**.
 
-> **Status:** Phase 10. Layout, PDF-Erzeugung, Absenderprofile, Adressbuch, Vorlagen,
-> Brief-Editor mit Live-Vorschau, Archiv, Serienbrief, Adressblatt, Backups und die
-> Übergabe an Paperless-ngx stehen.
+> **Status:** Phase 7 (Porto). Layout, PDF-Erzeugung, Absenderprofile, Adressbuch,
+> Vorlagen, Brief-Editor mit Live-Vorschau, Archiv, Serienbrief, Adressblatt, Backups,
+> die Übergabe an Paperless-ngx und Porto per INTERNETMARKE stehen.
 
 ## Merkmale
 
@@ -73,6 +73,13 @@ Ergebnis ist ein archivtaugliches **PDF/A**.
   wenn beim Erzeugen „an Paperless“ angehakt ist (Vorauswahl je Vorlage) oder
   sie im Archiv mit „An Paperless senden“ übergeben werden. Der Status steht im
   Archiv; fehlgeschlagene Übergaben lassen sich erneut senden.
+- **Porto per INTERNETMARKE (optional, abschaltbar):** Einzelbrief oder
+  Adressblatt mit Internetmarke der Deutschen Post frankieren. Die Post liefert
+  Rücksendeangabe, Marke und Anschrift als ein Bild; Briefwerk setzt es
+  unverändert in Originalgröße ins Anschriftfeld (Fensterumschlag). Gekauft wird
+  erst nach einer Bestätigung mit Preis; Tageslimit, Preisprüfung gegen die
+  Products API der Post. Das Archiv zeigt Sendungsnummer und Gültigkeit, warnt
+  vor einem Nachdruck (und vermerkt ihn) und beantragt Erstattungen.
 - **Wenig RAM:** unter 10 MB im Leerlauf (gemessen im Container). Typst läuft nur während des Renderns
   als kurzer Prozess.
 - **Offline:** Schriften (Source Sans 3) und Typst-Pakete sind im Image enthalten.
@@ -169,6 +176,45 @@ das Erzeugen des Briefs wartet nie auf Paperless. Ob Paperless das Dokument dana
 angelegt hat (z. B. kein Duplikat), zeigt Paperless unter „Aufgaben“. Ist die
 Anbindung eingeschaltet, aber unvollständig konfiguriert, startet Briefwerk nicht.
 
+### Porto (INTERNETMARKE)
+
+Ausgeschaltet, solange `BRIEFWERK_PORTO=on` fehlt. Nötig sind:
+
+1. eine **Portokasse** der Deutschen Post (nur für Unternehmer),
+2. eine **App im DHL Developer Portal** mit der API „Post DE Internetmarke“
+   (liefert API Key und API Secret),
+3. die **Freigabe der App** in der Portokasse unter „Meine Daten →
+   Geschäftsanwendungen“.
+
+```yaml
+    environment:
+      BRIEFWERK_PORTO: "on"
+      BRIEFWERK_PORTO_API_KEY_FILE: /run/secrets/im_api_key
+      BRIEFWERK_PORTO_API_SECRET_FILE: /run/secrets/im_api_secret
+      BRIEFWERK_PORTO_USER_FILE: /run/secrets/portokasse_user
+      BRIEFWERK_PORTO_PASSWORD_FILE: /run/secrets/portokasse_password
+      BRIEFWERK_PORTO_LIMIT: "20"     # höchstens 20 € Porto pro Tag
+```
+
+Wichtig:
+
+- **Nur hinter einer Anmeldung betreiben.** Briefwerk hat keine eigene; wer die
+  Oberfläche erreicht, kann Porto kaufen. Der Reverse-Proxy muss schützen.
+- Zum Testen gibt es bei der Post eine **Entwickler-Portokasse**. Deren Marken
+  tragen das Wasserzeichen „Muster“ und dürfen **nie verschickt** werden.
+- Im Absenderprofil die **Anschrift für die Internetmarke** eintragen; die Post
+  druckt daraus die Rücksendeangabe.
+- Jede Marke darf nur einmal verwendet werden. Briefwerk vermerkt jede Ausgabe
+  eines frankierten PDFs; ein Nachdruck geht nur nach Rückfrage.
+- Die Marke wird nie skaliert. Beim Drucken „Tatsächliche Größe“ bzw. 100 %
+  wählen, nicht „An Seite anpassen“.
+- Erstattung: innerhalb von 14 Tagen im Archiv beantragen; ob erstattet wird,
+  entscheidet die Post.
+- Die Sendungsnummer (bei Inlandssendungen die Marken-ID) steht im Archiv;
+  den Status zeigt deutschepost.de/briefstatus.
+
+Ist Porto eingeschaltet, aber unvollständig konfiguriert, startet Briefwerk nicht.
+
 ### Eigene Layouts
 
 Wer das Aussehen ändern will, legt unter `data/layouts/<name>/main.typ` ein eigenes
@@ -207,6 +253,12 @@ Weitere Dateien (Bilder, Schriften als Grafik o. Ä.) im selben Ordner sind unte
 | `BRIEFWERK_PAPERLESS_TOKEN` | – | API-Token (oder `BRIEFWERK_PAPERLESS_TOKEN_FILE` für Docker-Secrets) |
 | `BRIEFWERK_PAPERLESS_TAGS` | – | Tag-IDs für jeden Brief, kommagetrennt |
 | `BRIEFWERK_PAPERLESS_DOCUMENT_TYPE` | – | Dokumenttyp-ID |
+| `BRIEFWERK_PORTO` | aus | `on` schaltet Porto per INTERNETMARKE ein |
+| `BRIEFWERK_PORTO_API_KEY` | – | API Key der App im DHL Developer Portal (oder `…_FILE`) |
+| `BRIEFWERK_PORTO_API_SECRET` | – | API Secret der App (oder `…_FILE`) |
+| `BRIEFWERK_PORTO_USER` | – | E-Mail der Portokasse (oder `…_FILE`) |
+| `BRIEFWERK_PORTO_PASSWORD` | – | Passwort der Portokasse (oder `…_FILE`) |
+| `BRIEFWERK_PORTO_LIMIT` | `20` | höchstens so viele Euro Porto pro Tag |
 | `TZ` | `Europe/Berlin` | Zeitzone für das Briefdatum und die Backup-Namen |
 | `GOMEMLIMIT` | `48MiB` | weiches Speicherlimit des Go-Prozesses |
 
