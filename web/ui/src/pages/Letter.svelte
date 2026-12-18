@@ -390,6 +390,7 @@
         {#if postageCheck?.receiver}
           <div class="small muted">An die Post geht: <span class="plain">{addressLines(postageCheck.receiver).join(" · ")}</span></div>
         {/if}
+        {#each postageCheck?.warnings ?? [] as w}<p class="warn small">{w}</p>{/each}
         {#each postageCheck?.problems ?? [] as p}
           <p class="err small">{p}{#if p.startsWith("Absender")} – <a href="#/absender">Absender bearbeiten</a>{/if}</p>
         {/each}

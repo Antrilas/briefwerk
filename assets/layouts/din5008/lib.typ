@@ -98,7 +98,8 @@
 // Bild der Post wird nie skaliert (Breite = Originalbreite bei 300 dpi).
 #let postage-left = 22.5mm
 #let postage-top = 5mm
-#let postage-placeholder = (width: 75mm, height: 35mm)
+// Größe der PNG laut Testkauf (DPI300, ADDRESS_ZONE): 1004 × 508 px = 85 × 43 mm
+#let postage-placeholder = (width: 85mm, height: 43mm)
 
 #let postage-block(p, geo) = {
   place(top + left, dx: postage-left, dy: geo.address-top + postage-top, {

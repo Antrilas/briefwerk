@@ -297,6 +297,12 @@ func TestPostageCheck(t *testing.T) {
 	if r.Name != "Herr Dr. Jan Kowalski" || r.AdditionalName != "Firma Testowa, Zakupy" || r.Extra != "lok. 5" || r.Country != "POL" || r.Postcode != "00-950" {
 		t.Fatalf("Empfänger: %+v", r)
 	}
+	var raw map[string]any
+	call(t, ts, "POST", "/api/postage/check", map[string]any{"contact": map[string]any{"first_name": "Jan", "last_name": "K", "company": "F",
+		"street": "S 1", "address_extra": "lok. 5", "postcode": "00-950", "city": "W", "country": "POLEN"}}, &raw)
+	if raw["warnings"] == nil {
+		t.Error("keine Warnung bei 6 Zeilen")
+	}
 	if len(out.Problems) != 1 || !strings.Contains(out.Problems[0], "Absender: deutsche Postleitzahl") {
 		t.Fatalf("Probleme: %q", out.Problems)
 	}

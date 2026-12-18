@@ -202,6 +202,15 @@ func (s *Server) postageCheck(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		resp["receiver"] = rcv
+		// Testkauf 18.12.2026: bei 6 Zeilen liegt die letzte Zeile bei etwa
+		// 91 mm, also unter dem Anschriftfeld (Form B endet bei 90 mm).
+		lines := len(nonEmpty(rcv.AdditionalName, rcv.Name, rcv.Street, rcv.Extra, rcv.Postcode+rcv.City))
+		if rcv.Country != "DEU" {
+			lines++
+		}
+		if lines >= 6 {
+			resp["warnings"] = []string{"Die Anschrift hat 6 Zeilen; die letzte steht dann unter dem Sichtfenster. Besser Firma oder Adresszusatz weglassen."}
+		}
 	}
 	if req.Sender != nil {
 		req.Sender.Normalize()
