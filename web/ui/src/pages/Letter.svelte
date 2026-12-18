@@ -445,10 +445,28 @@
         </div>
       {/if}
     {:else if stamp}
-      <div class="chosen card"><div class="address">{(recipientView?.address_lines ?? []).join("\n")}</div></div>
-      <p class="muted small">Der Empfänger kommt von der Internetmarke. Zum Ändern erst die Marke lösen (unten unter Porto).</p>
+      <div class="card stamp">
+        <div class="address" title="So druckt die Post die Anschrift auf die Marke">{addressLines(stamp.receiver).join("\n")}</div>
+        <div class="stamp-info">
+          <div><strong>{stamp.product_name}</strong> · {euro(stamp.price_cents)} <span class="tag">{stampState(stamp)}</span></div>
+          <div class="small">Gekauft {when(stamp.created_at)} · gültig bis {validUntil(stamp.created_at)}</div>
+          <div class="small">Sendungsnummer <code>{stamp.voucher_id}</code></div>
+          {#if stampProblem}<p class="err small">{stampProblem}</p>{/if}
+          <div class="stamp-actions">
+            <button onclick={detachStamp}>Marke lösen</button>
+            <a class="small" href="#/marken">Alle Marken</a>
+          </div>
+        </div>
+      </div>
+      <p class="muted small">Der Empfänger gehört zur Internetmarke; zum Ändern die Marke lösen. In der Vorschau steht ein Platzhalter, im erzeugten PDF die Marke in Originalgröße.</p>
     {:else}
       <RecipientPicker bind:recipient={d.recipient} onchange={onRecipientChange} />
+      {#if postageOn}
+        <div class="stamp-actions" title="Die Post druckt Rücksendeangabe, Marke und Anschrift als einen Block; er ersetzt das Anschriftfeld (Fensterumschlag).">
+          <button disabled={!d.recipient || !sender} title={!d.recipient ? "Erst den Empfänger wählen" : ""} onclick={openBuy}>Marke kaufen …</button>
+          <button onclick={openAttach}>Gekaufte Marke zuordnen …</button>
+        </div>
+      {/if}
     {/if}
     {@render field("notes", "l-notes", { multi: true, cls: "mt" })}
 
@@ -505,27 +523,6 @@
       <label class="check"><input type="radio" bind:group={d.form} value="A" /> Form A</label>
       <label class="check"><input type="checkbox" bind:checked={d.marks} /> Falz- und Lochmarken</label>
     </div>
-    {#if (postageOn || stamp) && !d.series}
-      <h3>Porto</h3>
-      {#if stamp}
-        <div class="card stamp">
-          <div><strong>{stamp.product_name}</strong> · {euro(stamp.price_cents)} <span class="tag">{stampState(stamp)}</span></div>
-          <div class="small">Gekauft {when(stamp.created_at)} · gültig bis {validUntil(stamp.created_at)} · Sendungsnummer <code>{stamp.voucher_id}</code></div>
-          {#if stampProblem}<p class="err small">{stampProblem}</p>{/if}
-          <div class="row mt">
-            <button onclick={detachStamp}>Marke lösen</button>
-            <a class="small" href="#/marken">Alle Marken</a>
-          </div>
-        </div>
-        <p class="muted small">Die Marke steht in der Vorschau als Platzhalter; im erzeugten PDF sitzt sie in Originalgröße im Anschriftfeld.</p>
-      {:else if postageOn}
-        <p class="muted small">Die Post druckt Rücksendeangabe, Marke und Anschrift als einen Block; er ersetzt das Anschriftfeld (Fensterumschlag).</p>
-        <div class="row">
-          <button disabled={!d.recipient || !sender} title={!d.recipient ? "Erst den Empfänger wählen" : ""} onclick={openBuy}>Marke kaufen …</button>
-          <button onclick={openAttach}>Gekaufte Marke zuordnen …</button>
-        </div>
-      {/if}
-    {/if}
 
     <p class="muted small">* Pflichtfeld der Vorlage. Platzhalter wie <code>{"{{empfaenger.anrede}}"}</code> werden beim Erzeugen ersetzt.</p>
   </section>
@@ -624,10 +621,12 @@
   .plain { color: var(--fg); }
   .dup { display: flex; justify-content: space-between; align-items: center; gap: 1rem; font-size: .9rem; padding: .4rem 0; border-bottom: 1px solid var(--line); }
   .status { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; padding: .5rem .75rem; margin-bottom: .5rem; }
-  .stamp { padding: .6rem .8rem; }
+  .stamp { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; padding: .6rem .8rem; }
+  .stamp .address { flex: 1 1 170px; }
+  .stamp-info { flex: 2 1 240px; }
+  .stamp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: .6rem; }
   .tag.ok { color: var(--ok, #1a7f37); }
   .err { color: var(--err); }
-  .chosen { padding: .6rem .8rem; }
   .seg button:disabled { opacity: .45; }
   @media (max-width: 900px) {
     .letter { grid-template-columns: 1fr; height: auto; }

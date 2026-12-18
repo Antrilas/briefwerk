@@ -78,7 +78,7 @@
   {#if info && !info.enabled}
     <p class="muted small">Porto ist ausgeschaltet. Einschalten mit <code>BRIEFWERK_PORTO=on</code> und den Zugangsdaten (siehe README). Gekaufte Marken bleiben hier sichtbar.</p>
   {/if}
-  <p class="muted small">Eine Marke gehört zu einem Empfänger. „Frei“ heißt: gekauft, keinem Brief zugeordnet und noch nicht ausgegeben – sie lässt sich im Brief unter Porto zuordnen oder hier mit „Neuer Brief“ verwenden. Ausgegeben ist sie, sobald ein PDF mit ihr heruntergeladen wurde.</p>
+  <p class="muted small">Eine Marke gehört zu einem Empfänger. „Frei“ heißt: gekauft, keinem Brief zugeordnet und noch nicht ausgegeben – sie lässt sich im Brief beim Empfänger zuordnen oder hier mit „Neuer Brief“ verwenden. Ausgegeben ist sie, sobald ein PDF mit ihr heruntergeladen wurde.</p>
 
   {#if !loading && shown.length === 0}
     <div class="empty card">{onlyFree ? "Keine freie Marke." : "Noch keine Marke gekauft."}</div>
