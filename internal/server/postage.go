@@ -237,12 +237,17 @@ func (s *Server) listStamps(w http.ResponseWriter, r *http.Request) {
 // receiverFromContact: Empfänger in den Feldern der Post. Person in "name"
 // (mit Anrede und Titel wie in der Anschrift), Firma/Abteilung in
 // "additionalName" (wird darüber gedruckt), Adresszusatz in "addressLine2".
+// Ohne Person: Firma in "additionalName", Abteilung in "name" – so steht die
+// Firma oben wie nach DIN 5008 (Druckreihenfolge laut Testkauf 18.12.2026).
 func receiverFromContact(c contact.Contact) (store.PostalAddress, []string) {
 	var problems []string
 	a := store.PostalAddress{Name: c.PersonLine(), Street: c.Street, Extra: c.AddressExtra, Postcode: c.Postcode, City: c.City}
 	org := strings.Join(nonEmpty(c.Company, c.Department), ", ")
 	if a.Name == "" {
-		a.Name, org = c.Company, c.Department
+		a.Name, org = c.Company, ""
+		if c.Department != "" {
+			a.Name, org = c.Department, c.Company
+		}
 	}
 	a.AdditionalName = org
 	code, ok := internetmarke.CountryCode(c.Country)

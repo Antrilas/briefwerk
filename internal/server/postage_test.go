@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"briefwerk/internal/contact"
 	"briefwerk/internal/internetmarke"
 	"briefwerk/internal/letter"
 	"briefwerk/internal/store"
@@ -373,7 +374,15 @@ func TestPostageCheck(t *testing.T) {
 		"contact": map[string]any{"company": "Amt", "department": "Poststelle", "street": "Weg 1", "postcode": "12345", "city": "Ort", "country": "Atlantis"},
 		"sender":  map[string]any{},
 	}, &out)
-	if out.Receiver.Name != "Amt" || out.Receiver.AdditionalName != "Poststelle" || len(out.Problems) != 2 {
+	// Firma oben, Abteilung darunter
+	if out.Receiver.Name != "Poststelle" || out.Receiver.AdditionalName != "Amt" || len(out.Problems) != 2 {
 		t.Fatalf("Firma ohne Person: %+v %q", out.Receiver, out.Problems)
+	}
+}
+
+func TestReceiverCompanyOnly(t *testing.T) {
+	a, _ := receiverFromContact(contact.Contact{Company: "Bäckerei Krüger", Street: "Hauptstraße 18", Postcode: "60311", City: "Frankfurt am Main"})
+	if a.Name != "Bäckerei Krüger" || a.AdditionalName != "" {
+		t.Fatalf("nur Firma: %+v", a)
 	}
 }
