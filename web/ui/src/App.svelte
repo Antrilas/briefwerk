@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api } from "./lib/api.js";
   import { toasts } from "./lib/toast.svelte.js";
+  import { applyTheme, loadTheme, themeLabels, themes } from "./lib/theme.js";
   import Letter from "./pages/Letter.svelte";
   import Contacts from "./pages/Contacts.svelte";
   import Senders from "./pages/Senders.svelte";
@@ -26,6 +27,12 @@
   let route = $state(currentRoute());
   let visit = $state(0); // Brief-Editor bei jedem Aufruf neu aufbauen (#/brief, #/brief/<id>)
   let version = $state("");
+  let theme = $state(loadTheme());
+
+  function setTheme(t) {
+    theme = t;
+    applyTheme(t);
+  }
   const page = $derived(pages.find((p) => p.path === route) ?? pages[0]);
 
   function currentRoute() {
@@ -50,6 +57,11 @@
       <a href="#/{p.path}" class:active={p === page}>{p.label}</a>
     {/each}
   </nav>
+  <div class="theme-switch" role="radiogroup" aria-label="Farbschema">
+    {#each themes as t}
+      <button type="button" role="radio" aria-checked={theme === t} title={t === "auto" ? "Wie im Betriebssystem eingestellt" : `Immer ${themeLabels[t].toLowerCase()}`} onclick={() => setTheme(t)}>{themeLabels[t]}</button>
+    {/each}
+  </div>
   <span class="version">{version}</span>
 </header>
 
