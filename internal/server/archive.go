@@ -1,15 +1,11 @@
 package server
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +16,6 @@ import (
 )
 
 func (s *Server) routesArchive(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/letters", s.createLetter)
 	mux.HandleFunc("GET /api/archive", s.listArchive)
 	mux.HandleFunc("GET /api/archive/{id}", s.getArchive)
 	mux.HandleFunc("DELETE /api/archive/{id}", s.deleteArchive)
@@ -29,143 +24,8 @@ func (s *Server) routesArchive(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/series", s.createSeries)
 }
 
-// letterRequest: Brief erzeugen und archivieren.
-type letterRequest struct {
-	Letter    json.RawMessage `json:"letter"`
-	Draft     json.RawMessage `json:"draft"`
-	Mode      string          `json:"mode"` // flat | source | both
-	ContactID *int64          `json:"contact_id"`
-	SeriesID  *string         `json:"series_id"`
-	Paperless bool            `json:"paperless"` // nach dem Archivieren an Paperless senden
-	// Postage: mit Internetmarke frankieren (kauft eine Marke)
-	Postage *postageOrder `json:"postage"`
-}
-
 // Datei-Zusätze im Modus "beide"
 var modeSuffix = map[render.Mode]string{render.ModeFlat: "-versand", render.ModeSource: "-archiv"}
-
-// createLetter erzeugt das PDF (bzw. beide), legt einen Archiveintrag an und
-// liefert die Datei(en) zum Herunterladen; bei "both" als ZIP.
-func (s *Server) createLetter(w http.ResponseWriter, r *http.Request) {
-	var req letterRequest
-	if !readJSON(w, r, &req) {
-		return
-	}
-	if req.Paperless && s.Paperless == nil {
-		writeError(w, http.StatusConflict, errPaperlessOff)
-		return
-	}
-	modes, err := parseModes(req.Mode)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	l, ok := s.prepareLetter(w, r, req.Letter)
-	if !ok {
-		return
-	}
-	if len(req.Draft) > 0 && string(req.Draft) != "null" {
-		l.Draft = req.Draft
-	}
-
-	defer debug.FreeOSMemory()
-	var stamp *store.Stamp
-	if req.Postage != nil {
-		if l.Layout.Name != "" && l.Layout.Name != render.DefaultLayout {
-			writeError(w, http.StatusUnprocessableEntity, errors.New("Internetmarken gibt es nur mit dem eingebauten Layout"))
-			return
-		}
-		// Probelauf mit Platzhalter: Fehler im Brief zeigen sich vor dem Kauf
-		l.Postage = &letter.Postage{Placeholder: true}
-		if _, err := s.Renderer.Render(r.Context(), l, render.ModeFlat); err != nil {
-			s.renderFailed(w, err)
-			return
-		}
-		st, err := s.obtainStamp(r.Context(), req.Postage)
-		if err != nil {
-			var pe *postageError
-			if errors.As(err, &pe) {
-				writeError(w, pe.status, pe.err)
-			} else {
-				s.Log.Error("Porto", "err", err)
-				writeError(w, http.StatusInternalServerError, err)
-			}
-			return
-		}
-		if err := applyStamp(&l, st); err != nil {
-			writeError(w, http.StatusBadGateway, err)
-			return
-		}
-		stamp = st
-		w.Header().Set("X-Briefwerk-Stamp-Id", strconv.FormatInt(st.ID, 10))
-	}
-	base := strings.TrimSuffix(FileName(l), ".pdf")
-	files, err := s.renderModes(r, l, modes, base)
-	if err != nil {
-		if stamp != nil {
-			err = fmt.Errorf("%w (die Marke %s ist gekauft und gespeichert; beim nächsten Versuch wird sie verwendet)", err, stamp.VoucherID)
-		}
-		s.renderFailed(w, err)
-		return
-	}
-	typst, _ := s.Renderer.TypstVersion(r.Context())
-	templateName := ""
-	if l.TemplateID != nil {
-		if t, err := s.Store.Template(r.Context(), *l.TemplateID); err == nil {
-			templateName = t.Name
-		}
-	}
-	e := s.archiveEntry(r, l, files, req.ContactID, typst, templateName)
-	e.SeriesID = req.SeriesID
-	if err := s.Store.AddArchive(r.Context(), &e); err != nil {
-		s.fail(w, err)
-		return
-	}
-	s.Log.Info("Brief archiviert", "id", e.ID, "dateien", len(files))
-	if stamp != nil {
-		if err := errors.Join(s.Store.LinkStamp(r.Context(), stamp.ID, e.ID), s.Store.AddStampPrint(r.Context(), stamp.ID, false)); err != nil {
-			s.Log.Error("Marke dem Brief zuordnen", "marke", stamp.ID, "archiv", e.ID, "err", err)
-		}
-	}
-
-	h := w.Header()
-	if req.Paperless {
-		if err := s.queuePaperless(r.Context(), e.ID); err != nil {
-			s.Log.Warn("Paperless", "err", err)
-		} else {
-			h.Set("X-Briefwerk-Paperless", "1")
-		}
-	}
-	h.Set("X-Briefwerk-Archive-Id", strconv.FormatInt(e.ID, 10))
-	if len(l.Warnings) > 0 {
-		warn, _ := json.Marshal(l.Warnings)
-		h.Set("X-Briefwerk-Warnings", url.PathEscape(string(warn)))
-	}
-	h.Set("Cache-Control", "no-store")
-	if len(files) == 1 {
-		h.Set("Content-Type", "application/pdf")
-		h.Set("Content-Disposition", `attachment; filename="`+files[0].Filename+`"`)
-		w.Write(files[0].Data)
-		return
-	}
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, f := range files {
-		fw, err := zw.CreateHeader(&zip.FileHeader{Name: f.Filename, Method: zip.Store, Modified: time.Now()})
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		fw.Write(f.Data)
-	}
-	if err := zw.Close(); err != nil {
-		s.fail(w, err)
-		return
-	}
-	h.Set("Content-Type", "application/zip")
-	h.Set("Content-Disposition", `attachment; filename="`+base+`.zip"`)
-	w.Write(buf.Bytes())
-}
 
 func parseModes(mode string) ([]render.Mode, error) {
 	switch mode {
@@ -306,13 +166,22 @@ func (s *Server) archiveFile(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	ok, stamped := s.stampPrintCheck(w, r, id)
+	e, err := s.Store.ArchiveEntry(r.Context(), id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	ok, stamped, reprint := s.stampPrintCheck(w, r, e)
 	if !ok {
 		return
 	}
 	disposition := "inline"
 	if r.URL.Query().Get("download") == "1" {
 		disposition = "attachment"
+		if err := s.Store.AddDownload(r.Context(), id, reprint); err != nil {
+			s.fail(w, err)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", disposition+`; filename="`+f.Filename+`"`)

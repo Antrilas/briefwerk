@@ -7,7 +7,7 @@ Briefwerk setzt Geschäfts- und Privatbriefe nach **DIN 5008** (Form A und B) mi
 Ergebnis ist ein archivtaugliches **PDF/A**.
 
 > **Status:** Phase 7 (Porto). Layout, PDF-Erzeugung, Absenderprofile, Adressbuch,
-> Vorlagen, Brief-Editor mit Live-Vorschau, Archiv, Serienbrief, Adressblatt, Backups,
+> Vorlagen, Brief-Editor mit Live-Vorschau, Briefliste, Serienbrief, Adressblatt, Backups,
 > die Übergabe an Paperless-ngx und Porto per INTERNETMARKE stehen.
 
 ## Merkmale
@@ -50,36 +50,43 @@ Ergebnis ist ein archivtaugliches **PDF/A**.
   - **Flach (Versand):** PDF/A-2u ohne eingebettete Dateien und ohne Autorenangabe,
     gut zum Verschicken per E-Mail.
   - **Mit Quelldaten (Archiv):** PDF/A-3u mit eingebettetem JSON; der Brief lässt
-    sich daraus später wiederherstellen („Brief aus PDF öffnen“ im Archiv).
+    sich daraus später wiederherstellen („Brief aus PDF“ in der Briefliste).
   - **Beide:** ein ZIP mit `…-versand.pdf` und `…-archiv.pdf`.
 - **Serienbrief:** ein Brief an viele Empfänger aus dem Adressbuch (Suche, Tags,
   „alle Treffer“, bis 500). Platzhalter wie `{{empfaenger.anrede}}` werden je
   Empfänger ersetzt; die Vorschau lässt sich auf jeden Empfänger umschalten.
   Ergebnis: ein PDF zum Drucken mit allen Briefen, ein ZIP mit einem PDF je
   Empfänger oder beides. Für den beidseitigen Druck fügt Briefwerk auf Wunsch
-  Leerseiten ein, damit jeder Brief auf einem neuen Blatt beginnt. Jeder Brief wird einzeln archiviert und ist im Archiv
-  als Serie erkennbar. Fehlt bei einem Empfänger etwas, wird nichts erzeugt.
+  Leerseiten ein, damit jeder Brief auf einem neuen Blatt beginnt. Jeder Empfänger bekommt einen
+  eigenen Brief in der Briefliste, als Serie erkennbar. Fehlt bei einem Empfänger etwas, wird nichts erzeugt.
 - **Adressblatt:** eine Seite nur mit Briefkopf, Rücksendeangabe, Anschrift und
   Infoblock, optional mit Betreff und Anlagen – zum Vorlegen vor ein Formular ohne
   eigenes Adressfeld im Fensterumschlag (DL, C5 gefaltet oder C4). Die Anschrift
-  steht genau wie im Brief nach DIN 5008; das Adressblatt wird archiviert wie ein Brief.
-- **Archiv:** Jeder erzeugte Brief wird mit seinen PDFs, den Briefdaten,
-  SHA-256-Prüfsummen und der Typst-Version abgelegt. Einträge sind unveränderlich
-  (die Datenbank verhindert Änderungen); suchen, ansehen, herunterladen, löschen
-  und als neuen Brief öffnen. Das Archiv lässt sich nach einem Kontakt aus dem
-  Adressbuch filtern; im Kontaktdialog führt „Briefe im Archiv (n)“ direkt dorthin. Auch beim flachen PDF behält das Archiv die Briefdaten – nur die
-  verschickte Datei enthält nichts davon.
+  steht genau wie im Brief nach DIN 5008; das Adressblatt steht in der Briefliste wie ein Brief.
+- **Briefliste:** Jeder Brief wird beim Schreiben laufend auf dem Server
+  gespeichert (von jedem Gerät erreichbar) und steht in der Liste mit den Spalten
+  Empfänger, Betreff, Marke, PDF erzeugt, Heruntergeladen, Verschickt und Paperless;
+  Filter: Entwürfe, nicht verschickt, verschickt, Kontakt, Suche. Im Editor sind
+  die Schritte getrennte Knöpfe: **PDF erzeugen** legt eine Fassung ab,
+  **Herunterladen** gibt sie aus (wird vermerkt), **Als verschickt markieren**
+  setzt das Datum. Erzeugte Fassungen sind unveränderlich (PDFs, Briefdaten,
+  SHA-256-Prüfsummen, Typst-Version; die Datenbank verhindert Änderungen); wird
+  der Brief danach geändert, entsteht beim nächsten Erzeugen eine neue Fassung.
+  Im Kontaktdialog führt „Briefe (n)“ zu den Briefen an diesen Kontakt.
 - **Paperless-ngx (optional, abschaltbar):** Briefe gehen nur dann an Paperless,
   wenn beim Erzeugen „an Paperless“ angehakt ist (Vorauswahl je Vorlage) oder
-  sie im Archiv mit „An Paperless senden“ übergeben werden. Der Status steht im
-  Archiv; fehlgeschlagene Übergaben lassen sich erneut senden.
+  sie in der Briefliste mit „An Paperless senden“ übergeben werden. Der Status steht in
+  der Briefliste; fehlgeschlagene Übergaben lassen sich erneut senden.
 - **Porto per INTERNETMARKE (optional, abschaltbar):** Einzelbrief oder
   Adressblatt mit Internetmarke der Deutschen Post frankieren. Die Post liefert
   Rücksendeangabe, Marke und Anschrift als ein Bild; Briefwerk setzt es
-  unverändert in Originalgröße ins Anschriftfeld (Fensterumschlag). Gekauft wird
-  erst nach einer Bestätigung mit Preis; Tageslimit, Preisprüfung gegen die
-  Products API der Post. Das Archiv zeigt Sendungsnummer und Gültigkeit, warnt
-  vor einem Nachdruck (und vermerkt ihn) und beantragt Erstattungen.
+  unverändert in Originalgröße ins Anschriftfeld (Fensterumschlag). Marken sind
+  eigenständig: kaufen im Brief („Marke kaufen …“) oder unter **Marken** für einen
+  Kontakt bzw. eine Anschrift; eine freie Marke lässt sich einem Brief zuordnen,
+  der dann ihren Empfänger übernimmt. Gekauft wird erst nach einer Bestätigung
+  mit Preis; Tageslimit, Preisprüfung gegen die Products API der Post. Briefwerk
+  zeigt Sendungsnummer und Gültigkeit, warnt vor einem Nachdruck (und vermerkt
+  ihn) und beantragt Erstattungen.
 - **Wenig RAM:** unter 10 MB im Leerlauf (gemessen im Container). Typst läuft nur während des Renderns
   als kurzer Prozess.
 - **Offline:** Schriften (Source Sans 3) und Typst-Pakete sind im Image enthalten.
@@ -205,12 +212,13 @@ Wichtig:
 - Im Absenderprofil die **Anschrift für die Internetmarke** eintragen; die Post
   druckt daraus die Rücksendeangabe.
 - Jede Marke darf nur einmal verwendet werden. Briefwerk vermerkt jede Ausgabe
-  eines frankierten PDFs; ein Nachdruck geht nur nach Rückfrage.
+  eines frankierten PDFs; ein Nachdruck geht nur nach Rückfrage. Eine schon
+  ausgegebene Marke lässt sich keinem anderen Brief zuordnen.
 - Die Marke wird nie skaliert. Beim Drucken „Tatsächliche Größe“ bzw. 100 %
   wählen, nicht „An Seite anpassen“.
-- Erstattung: innerhalb von 14 Tagen im Archiv beantragen; ob erstattet wird,
+- Erstattung: innerhalb von 14 Tagen unter „Marken“ oder im Brief beantragen; ob erstattet wird,
   entscheidet die Post.
-- Die Sendungsnummer (bei Inlandssendungen die Marken-ID) steht im Archiv;
+- Die Sendungsnummer (bei Inlandssendungen die Marken-ID) steht unter „Marken“ und im Brief;
   den Status zeigt deutschepost.de/briefstatus.
 
 Ist Porto eingeschaltet, aber unvollständig konfiguriert, startet Briefwerk nicht.

@@ -52,6 +52,7 @@ func (s *Server) Handler() http.Handler {
 	s.routesSenders(mux)
 	s.routesTemplates(mux)
 	s.routesArchive(mux)
+	s.routesLetters(mux)
 	s.routesSystem(mux)
 	s.routesPaperless(mux)
 	s.routesPostage(mux)

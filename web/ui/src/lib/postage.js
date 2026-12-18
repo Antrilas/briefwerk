@@ -31,4 +31,14 @@ export function stampRefundable(st, days = 14) {
   return !st.refund_status && Date.now() - new Date(st.created_at).getTime() < days * 864e5;
 }
 
+/** Stand einer Marke für Listen. */
+export function stampState(st) {
+  if (st.refund_status) return refundLabel[st.refund_status];
+  if (st.prints?.length) return st.letter_id ? "ausgegeben" : "ausgegeben, Brief gelöscht";
+  return st.letter_id ? "zugeordnet" : "frei";
+}
+
+/** Darf die Marke einem Brief zugeordnet werden? */
+export const stampFree = (st) => !st.letter_id && !st.prints?.length && !st.refund_status;
+
 export const refundLabel = { open: "Erstattung beantragt", refunded: "erstattet", rejected: "Erstattung abgelehnt" };

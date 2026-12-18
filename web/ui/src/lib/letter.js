@@ -63,14 +63,13 @@ export function freshDraft() {
     layout: "din5008",
     footerEveryPage: false,
     mode: "flat",
-    // Internetmarke: on, Produktcode; stampId = gekaufte, noch nicht gedruckte Marke
-    postage: { on: false, product: null, stampId: null },
   };
 }
 
 /** Wandelt Entwürfe aus Version 0.1 (vor den Vorlagen) um. */
 export function migrateDraft(saved) {
   const d = { ...freshDraft(), ...saved };
+  delete d.postage; // Marken gehören seit Briefen auf dem Server nicht mehr in den Entwurf
   if ("yourRef" in saved) {
     d.fields = {
       ...d.fields,
@@ -189,8 +188,8 @@ export function letterVars(sender, recipientView) {
   return { ...(recipientView?.placeholders ?? {}), ...(sender?.placeholders ?? {}) };
 }
 
-/** Baut das Brief-JSON für /api/render. */
-export function buildLetter(d, tpl, sender, recipientView) {
+/** Baut das Brief-JSON für /api/render. stamped: Platzhalter für die Marke. */
+export function buildLetter(d, tpl, sender, recipientView, stamped = false) {
   const s = sender;
   const f = (k) => fieldValue(d, tpl, k);
   const sheet = !!d.sheet && !d.series;
@@ -221,37 +220,71 @@ export function buildLetter(d, tpl, sender, recipientView) {
     copies: lines(f("copies")),
     vars: letterVars(s, recipientView),
     ...(tpl?.id ? { "template-id": tpl.id } : {}),
-    // Platzhalter in der Vorschau; die Marke setzt der Server beim Kauf ein
-    ...(d.postage?.on && !d.series ? { postage: { placeholder: true } } : {}),
+    // Platzhalter in der Vorschau; die Marke setzt der Server beim Erzeugen ein
+    ...(stamped && !d.series ? { postage: { placeholder: true } } : {}),
   };
 }
 
+/** Briefart für die Briefliste. */
+export const letterKind = (d) => (d.series ? "series" : d.sheet ? "sheet" : "");
+
 /**
- * Macht aus einem archivierten Brief einen neuen Entwurf (Datum: heute) und
- * öffnet ihn im Brief-Editor. Ohne gespeicherten Entwurf (ältere Quell-PDFs)
- * werden die Textbausteine aus den Briefdaten übernommen.
+ * Übersicht zum Speichern (POST/PUT /api/letters): Entwurf plus Betreff und
+ * Anschrift für die Liste.
  */
-export function openAsDraft(draft, letter) {
-  let d;
-  if (draft && typeof draft === "object" && draft.fields) {
-    d = migrateDraft(draft);
-    // eine gekaufte Marke gehört zum archivierten Brief, nie zum neuen
-    d.postage = { ...d.postage, stampId: null };
-  } else {
-    d = freshDraft();
-    const l = letter || {};
-    Object.assign(d.fields, {
-      subject: l.subject ?? "", salutation: l.salutation ?? "", body: l.body ?? "", closing: l.closing ?? "",
-      enclosures: (l.enclosures ?? []).join("\n"), copies: (l.copies ?? []).join("\n"),
-      notes: (l.recipient?.notes ?? []).join("\n"),
-    });
-    d.form = l.layout?.form ?? "B";
-    d.refStyle = l.layout?.["ref-style"] ?? "block";
-    d.templateId = l["template-id"] ?? null;
-    d.sheet = l.kind === "sheet";
-  }
+export function letterSummary(d, tpl, recipientView) {
+  const recipient = d.series
+    ? [`Serienbrief an ${d.seriesContacts.length} Empfänger`]
+    : recipientView?.address_lines ?? [];
+  return {
+    draft: d,
+    kind: letterKind(d),
+    subject: fieldValue(d, tpl, "subject"),
+    recipient,
+    contact_id: !d.series && d.recipient?.fromBook ? (d.recipient.contact.id ?? null) : null,
+  };
+}
+
+/** Entwurf aus gespeicherten Briefdaten (ältere Briefe ohne Entwurf). */
+export function draftFromLetter(l = {}) {
+  const d = freshDraft();
+  Object.assign(d.fields, {
+    subject: l.subject ?? "", salutation: l.salutation ?? "", body: l.body ?? "", closing: l.closing ?? "",
+    enclosures: (l.enclosures ?? []).join("\n"), copies: (l.copies ?? []).join("\n"),
+    notes: (l.recipient?.notes ?? []).join("\n"),
+  });
+  d.form = l.layout?.form ?? "B";
+  d.refStyle = l.layout?.["ref-style"] ?? "block";
+  d.templateId = l["template-id"] ?? null;
+  d.sheet = l.kind === "sheet";
+  return d;
+}
+
+/** Entwurf aus dem Browser (vor den Briefen auf dem Server) einmalig übernehmen. */
+export function takeLegacyDraft() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+    localStorage.removeItem(DRAFT_KEY);
+    if (saved && typeof saved === "object") return migrateDraft(saved);
+  } catch {}
+  return null;
+}
+
+/**
+ * Legt aus einem gespeicherten Brief (Entwurf oder Briefdaten) einen neuen
+ * Brief an (Datum: heute) und öffnet ihn im Editor. Liefert, ob ein
+ * Empfänger übernommen wurde.
+ */
+export async function openAsNewLetter(draft, letter, api) {
+  const d = draft && typeof draft === "object" && draft.fields ? migrateDraft(draft) : draftFromLetter(letter || {});
   d.date = today();
-  localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
-  location.hash = "#/brief";
-  return !!d.recipient;
+  const rec = await api.post("letters", {
+    draft: d,
+    kind: letterKind(d),
+    subject: d.fields.subject ?? "",
+    recipient: d.series ? [] : d.recipient?.contact?.address_lines ?? [],
+    contact_id: !d.series && d.recipient?.fromBook ? (d.recipient.contact.id ?? null) : null,
+  });
+  location.hash = `#/brief/${rec.id}`;
+  return !!d.recipient || d.series;
 }

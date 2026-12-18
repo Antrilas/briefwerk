@@ -127,43 +127,67 @@ func TestPostage(t *testing.T) {
 		t.Fatalf("Vorschau: %d %s", res.StatusCode, body[:min(len(body), 300)])
 	}
 
-	sender := store.PostalAddress{Name: "Briefwerk Test", Street: "Teststraße 1", Postcode: "10115", City: "Berlin", Country: "DEU"}
-	receiver := store.PostalAddress{Name: "Erika Mustermann", AdditionalName: "Muster GmbH", Street: "Heidestraße 17", Postcode: "51147", City: "Köln", Country: "deu"}
-	order := func(price int) map[string]any {
-		return map[string]any{"letter": json.RawMessage(raw), "mode": "flat",
-			"postage": map[string]any{"product_code": 1, "price_cents": price, "sender": sender, "receiver": receiver}}
+	snd := &store.SenderProfile{Label: "Test", Name: "Briefwerk Test",
+		PostageAddress: store.PostalAddress{Name: "Briefwerk Test", Street: "Teststraße 1", Postcode: "10115", City: "Berlin", Country: "DEU"}}
+	if err := srv.Store.SaveSender(t.Context(), snd); err != nil {
+		t.Fatal(err)
+	}
+	erika := map[string]any{"first_name": "Erika", "last_name": "Mustermann", "company": "Muster GmbH",
+		"street": "Heidestraße 17", "postcode": "51147", "city": "Köln"}
+	buy := func(price int, extra map[string]any) (int, store.Stamp, string) {
+		body := map[string]any{"product_code": 1, "price_cents": price, "sender_id": snd.ID, "contact": erika}
+		for k, v := range extra {
+			body[k] = v
+		}
+		res := post(t, ts, "/api/postage/stamps", body)
+		b, _ := io.ReadAll(res.Body)
+		var st store.Stamp
+		json.Unmarshal(b, &st)
+		return res.StatusCode, st, string(b)
 	}
 
 	// falscher Preis: kein Kauf
-	res = post(t, ts, "/api/letters", order(90))
-	body, _ = io.ReadAll(res.Body)
-	if res.StatusCode != http.StatusConflict || !strings.Contains(string(body), "0,95 €") || fake.bought.Load() != 0 {
-		t.Fatalf("Preisprüfung: %d %s", res.StatusCode, body)
+	if code, _, body := buy(90, nil); code != http.StatusConflict || !strings.Contains(body, "0,95 €") || fake.bought.Load() != 0 {
+		t.Fatalf("Preisprüfung: %d %s", code, body)
 	}
 	// Auslandsprodukt für Inlandsempfänger
-	bad := order(125)
-	bad["postage"].(map[string]any)["product_code"] = 10001
-	res = post(t, ts, "/api/letters", bad)
-	body, _ = io.ReadAll(res.Body)
-	if res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "Auslandsprodukt") {
-		t.Fatalf("Inland/Ausland: %d %s", res.StatusCode, body)
+	if code, _, body := buy(125, map[string]any{"product_code": 10001}); code != http.StatusUnprocessableEntity || !strings.Contains(body, "Auslandsprodukt") {
+		t.Fatalf("Inland/Ausland: %d %s", code, body)
+	}
+	if code, _, _ := buy(95, map[string]any{"sender_id": 999}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("unbekannter Absender: %d", code)
 	}
 
-	// Kauf
-	res = post(t, ts, "/api/letters", order(95))
-	pdf, _ := io.ReadAll(res.Body)
-	if res.StatusCode != 200 || !bytes.HasPrefix(pdf, []byte("%PDF-")) || fake.bought.Load() != 1 {
-		t.Fatalf("Kauf: %d %s", res.StatusCode, pdf[:min(len(pdf), 300)])
-	}
-	if !bytes.Contains(pdf, []byte("/Subtype /Image")) && !bytes.Contains(pdf, []byte("/Subtype/Image")) {
-		t.Error("PDF enthält kein Bild der Marke")
+	// Kauf für einen Brief: Marke ist zugeordnet, Empfänger übernommen
+	l1 := newDraft(t, ts, nil)
+	code, st1, msg := buy(95, map[string]any{"letter_id": l1.ID})
+	if code != http.StatusCreated || st1.LetterID == nil || *st1.LetterID != l1.ID || fake.bought.Load() != 1 {
+		t.Fatalf("Kauf: %d %s", code, msg)
 	}
 	pos := fake.lastPos.Load().(map[string]any)
 	rcv := pos["address"].(map[string]any)["receiver"].(map[string]any)
 	if pos["voucherLayout"] != "ADDRESS_ZONE" || rcv["additionalName"] != "Muster GmbH" || rcv["addressLine1"] != "Heidestraße 17" || rcv["country"] != "DEU" {
 		t.Fatalf("an die Post gesendet: %v", pos)
 	}
-	id := res.Header.Get("X-Briefwerk-Archive-Id")
+	var got store.Letter
+	call(t, ts, "GET", "/api/letters/"+itoa(l1.ID), nil, &got)
+	if got.Stamp == nil || got.Stamp.ID != st1.ID || !strings.Contains(got.Recipient, "Muster GmbH") || !bytes.Contains(got.Draft, []byte(`"Heidestraße 17"`)) {
+		t.Fatalf("Brief nach Kauf: %+v %s", got, got.Draft)
+	}
+	if code, _, _ := buy(95, map[string]any{"letter_id": l1.ID}); code != http.StatusConflict {
+		t.Fatalf("zweite Marke für denselben Brief: %d", code)
+	}
+
+	// PDF erzeugen: Marke in Originalgröße; das Herunterladen zählt als Ausgabe
+	m := pdfFor(t, ts, l1.ID, map[string]any{"letter": json.RawMessage(raw), "mode": "flat"})
+	if m.Code != http.StatusCreated || m.DLCode != 200 || !bytes.HasPrefix(m.File, []byte("%PDF-")) {
+		t.Fatalf("PDF: %d %s", m.Code, m.Err)
+	}
+	pdf := m.File
+	if !bytes.Contains(pdf, []byte("/Subtype /Image")) && !bytes.Contains(pdf, []byte("/Subtype/Image")) {
+		t.Error("PDF enthält kein Bild der Marke")
+	}
+	id := m.ArchiveID
 	var e store.ArchiveEntry
 	call(t, ts, "GET", "/api/archive/"+id, nil, &e)
 	if len(e.Stamps) != 1 || e.Stamps[0].VoucherID != "A006552000000001" || e.Stamps[0].PriceCents != 95 || len(e.Stamps[0].Prints) != 1 {
@@ -175,16 +199,18 @@ func TestPostage(t *testing.T) {
 		t.Fatalf("Marke im Brief: %+v", snap.Postage)
 	}
 
-	// erneute Ausgabe: weiche Sperre
+	// erneute Ausgabe: weiche Sperre (Einzeldatei und Herunterladen)
 	fileURL := "/api/archive/" + id + "/files/" + itoa(e.Files[0].ID)
-	r2, _ := http.Get(ts.URL + fileURL)
-	b2, _ := io.ReadAll(r2.Body)
-	r2.Body.Close()
-	if r2.StatusCode != http.StatusConflict || !strings.Contains(string(b2), "reprint_required") {
-		t.Fatalf("Nachdruck ohne Bestätigung: %d %s", r2.StatusCode, b2)
+	for _, u := range []string{fileURL, "/api/archive/" + id + "/download"} {
+		r2, _ := http.Get(ts.URL + u)
+		b2, _ := io.ReadAll(r2.Body)
+		r2.Body.Close()
+		if r2.StatusCode != http.StatusConflict || !strings.Contains(string(b2), "reprint_required") {
+			t.Fatalf("Nachdruck ohne Bestätigung (%s): %d %s", u, r2.StatusCode, b2)
+		}
 	}
-	r2, _ = http.Get(ts.URL + fileURL + "?reprint=1")
-	b2, _ = io.ReadAll(r2.Body)
+	r2, _ := http.Get(ts.URL + fileURL + "?reprint=1&download=1")
+	b2, _ := io.ReadAll(r2.Body)
 	r2.Body.Close()
 	if r2.StatusCode != 200 || !bytes.Equal(b2, pdf) || r2.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("Nachdruck: %d %q", r2.StatusCode, r2.Header.Get("Cache-Control"))
@@ -193,32 +219,50 @@ func TestPostage(t *testing.T) {
 	if p := e.Stamps[0].Prints; len(p) != 2 || p[0].Reprint || !p[1].Reprint {
 		t.Fatalf("Druckvermerke: %+v", p)
 	}
+	if d := e.Downloads; len(d) != 2 || d[0].Reprint || !d[1].Reprint {
+		t.Fatalf("Downloads: %+v", d)
+	}
+	// neue Fassung desselben Briefs: dieselbe Marke, Herunterladen ist ein Nachdruck
+	res = post(t, ts, "/api/letters/"+itoa(l1.ID)+"/pdf", map[string]any{"letter": json.RawMessage(raw)})
+	var v2 struct {
+		ArchiveID int64 `json:"archive_id"`
+	}
+	json.NewDecoder(res.Body).Decode(&v2)
+	if res.StatusCode != http.StatusCreated || fake.bought.Load() != 1 {
+		t.Fatalf("zweite Fassung: %d", res.StatusCode)
+	}
+	if r3, _ := http.Get(ts.URL + "/api/archive/" + itoa(v2.ArchiveID) + "/download"); r3.StatusCode != http.StatusConflict {
+		t.Fatalf("zweite Fassung ohne Rückfrage ausgegeben: %d", r3.StatusCode)
+	}
 
-	// Tageslimit 2,00 €: zweite Marke (1,90 €) geht, dritte nicht
+	// Tageslimit 2,00 €: zweite Marke (ohne Brief) geht, dritte nicht
 	call(t, ts, "GET", "/api/postage", nil, &info)
 	if info["spent_today_cents"] != 95.0 {
 		t.Fatalf("heute: %v", info)
 	}
-	if res = post(t, ts, "/api/letters", order(95)); res.StatusCode != 200 {
-		t.Fatalf("zweiter Kauf: %d", res.StatusCode)
+	code, st2, msg := buy(95, nil)
+	if code != http.StatusCreated || st2.LetterID != nil || !bytes.Contains(st2.Contact, []byte("Mustermann")) {
+		t.Fatalf("zweiter Kauf: %d %s", code, msg)
 	}
-	res = post(t, ts, "/api/letters", order(95))
-	body, _ = io.ReadAll(res.Body)
-	if res.StatusCode != http.StatusConflict || !strings.Contains(string(body), "Tageslimit") || fake.bought.Load() != 2 {
-		t.Fatalf("Tageslimit: %d %s", res.StatusCode, body)
+	if code, _, body := buy(95, nil); code != http.StatusConflict || !strings.Contains(body, "Tageslimit") || fake.bought.Load() != 2 {
+		t.Fatalf("Tageslimit: %d %s", code, body)
 	}
 
 	// Erstattung der ersten Marke; danach zählt sie nicht mehr zum Limit
 	var ref map[string]any
-	if st := call(t, ts, "POST", "/api/postage/stamps/"+itoa(e.Stamps[0].ID)+"/refund", nil, &ref); st != 200 || ref["refund_status"] != "refunded" {
+	if st := call(t, ts, "POST", "/api/postage/stamps/"+itoa(st1.ID)+"/refund", nil, &ref); st != 200 || ref["refund_status"] != "refunded" {
 		t.Fatalf("Erstattung: %d %v", st, ref)
 	}
-	if st := call(t, ts, "POST", "/api/postage/stamps/"+itoa(e.Stamps[0].ID)+"/refund", nil, nil); st != http.StatusConflict {
+	if st := call(t, ts, "POST", "/api/postage/stamps/"+itoa(st1.ID)+"/refund", nil, nil); st != http.StatusConflict {
 		t.Fatalf("doppelte Erstattung: %d", st)
 	}
 	call(t, ts, "GET", "/api/postage", nil, &info)
 	if info["spent_today_cents"] != 95.0 {
 		t.Fatalf("nach Erstattung: %v", info)
+	}
+	// erstattete Marke: keine neue Fassung mehr
+	if m := pdfFor(t, ts, l1.ID, map[string]any{"letter": json.RawMessage(raw)}); m.Code != http.StatusConflict {
+		t.Fatalf("Fassung mit erstatteter Marke: %d", m.Code)
 	}
 	var cc map[string]any
 	call(t, ts, "GET", "/api/postage/country?name=POLEN", nil, &cc)
@@ -226,30 +270,55 @@ func TestPostage(t *testing.T) {
 		t.Fatalf("Land: %v", cc)
 	}
 
-	// Marke schon gekauft, aber noch keinem Brief zugeordnet: wiederverwenden
-	free := &store.Stamp{ShopOrderID: "1", VoucherID: "FREI", ProductCode: 1, ProductName: "Standardbrief", PriceCents: 95, PNG: fake.png}
+	// freie Marke einem Brief mit anderem Empfänger zuordnen: Empfänger wird ersetzt
+	l2 := newDraft(t, ts, map[string]any{"recipient": []string{"Jemand anderes"},
+		"draft": json.RawMessage(`{"recipient":{"contact":{"last_name":"Anders"},"fromBook":false},"fields":{"subject":"x"}}`)})
+	if code := call(t, ts, "PUT", "/api/letters/"+itoa(l2.ID)+"/stamp", map[string]any{"stamp_id": st2.ID}, &got); code != 200 {
+		t.Fatalf("zuordnen: %d", code)
+	}
+	if got.Stamp == nil || got.Stamp.ID != st2.ID || !strings.HasPrefix(got.Recipient, "Muster GmbH") || bytes.Contains(got.Draft, []byte("Anders")) || !bytes.Contains(got.Draft, []byte(`"subject":"x"`)) {
+		t.Fatalf("nach Zuordnen: %+v %s", got, got.Draft)
+	}
+	l3 := newDraft(t, ts, nil)
+	if code := call(t, ts, "PUT", "/api/letters/"+itoa(l3.ID)+"/stamp", map[string]any{"stamp_id": st2.ID}, nil); code != http.StatusConflict {
+		t.Fatalf("Marke eines anderen Briefs: %d", code)
+	}
+	if code := call(t, ts, "PUT", "/api/letters/"+itoa(l3.ID)+"/stamp", map[string]any{"stamp_id": st1.ID}, nil); code != http.StatusConflict {
+		t.Fatalf("erstattete Marke zugeordnet: %d", code)
+	}
+	// noch nicht ausgegeben: lösen und woanders zuordnen geht
+	var loose store.Letter
+	call(t, ts, "DELETE", "/api/letters/"+itoa(l2.ID)+"/stamp", nil, &loose)
+	if loose.Stamp != nil || loose.ID != l2.ID {
+		t.Fatal("Marke nicht gelöst")
+	}
+	if code := call(t, ts, "PUT", "/api/letters/"+itoa(l3.ID)+"/stamp", map[string]any{"stamp_id": st2.ID}, nil); code != 200 {
+		t.Fatalf("umhängen: %d", code)
+	}
+	if m := pdfFor(t, ts, l3.ID, map[string]any{"letter": json.RawMessage(raw)}); m.Code != 201 || m.DLCode != 200 {
+		t.Fatalf("PDF mit umgehängter Marke: %d %s", m.Code, m.Err)
+	}
+	// ausgegeben: auch nach dem Löschen des Briefs nicht mehr verwendbar
+	if code := call(t, ts, "DELETE", "/api/letters/"+itoa(l3.ID), nil, nil); code != http.StatusNoContent {
+		t.Fatalf("Brief löschen: %d", code)
+	}
+	if code := call(t, ts, "PUT", "/api/letters/"+itoa(l2.ID)+"/stamp", map[string]any{"stamp_id": st2.ID}, nil); code != http.StatusConflict {
+		t.Fatalf("ausgegebene Marke wiederverwendet: %d", code)
+	}
+
+	// alte Marke ohne Kontakt: Empfänger aus den Feldern der Post
+	free := &store.Stamp{ShopOrderID: "1", VoucherID: "FREI", ProductCode: 1, ProductName: "Standardbrief", PriceCents: 95, PNG: fake.png,
+		Receiver: store.PostalAddress{Name: "Jan Kowalski", Street: "ul. Marszałkowska 1", Postcode: "00-950", City: "Warszawa", Country: "POL"}}
 	if err := srv.Store.AddStamp(t.Context(), free); err != nil {
 		t.Fatal(err)
 	}
-	reuse := order(0)
-	reuse["postage"].(map[string]any)["stamp_id"] = free.ID
-	res = post(t, ts, "/api/letters", reuse)
-	if res.StatusCode != 200 || fake.bought.Load() != 2 {
-		t.Fatalf("Wiederverwendung: %d, %d Käufe", res.StatusCode, fake.bought.Load())
+	if code := call(t, ts, "PUT", "/api/letters/"+itoa(l2.ID)+"/stamp", map[string]any{"stamp_id": free.ID}, &got); code != 200 || !strings.Contains(got.Recipient, "Jan Kowalski") {
+		t.Fatalf("alte Marke: %d %q", code, got.Recipient)
 	}
-	if res = post(t, ts, "/api/letters", reuse); res.StatusCode != http.StatusConflict {
-		t.Fatalf("zweite Verwendung derselben Marke: %d", res.StatusCode)
-	}
-	// gedruckt, Archiveintrag gelöscht: trotzdem nicht wiederverwendbar
-	var all struct{ Stamps []store.Stamp }
-	call(t, ts, "GET", "/api/postage/stamps", nil, &all)
-	for _, s := range all.Stamps {
-		if s.VoucherID == "FREI" && s.ArchiveID != nil {
-			call(t, ts, "DELETE", "/api/archive/"+itoa(*s.ArchiveID), nil, nil)
-		}
-	}
-	if res = post(t, ts, "/api/letters", reuse); res.StatusCode != http.StatusConflict {
-		t.Fatalf("Marke eines gelöschten Archiveintrags wiederverwendet: %d", res.StatusCode)
+	// Serienbrief bekommt keine Marke
+	sd := newDraft(t, ts, map[string]any{"kind": "series"})
+	if code, _, _ := buy(95, map[string]any{"letter_id": sd.ID}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("Serienbrief: %d", code)
 	}
 }
 
@@ -260,14 +329,8 @@ func TestPostageOff(t *testing.T) {
 	if info["enabled"] != false {
 		t.Fatal(info)
 	}
-	l := letter.Sample()
-	raw, _ := json.Marshal(l)
-	res := post(t, ts, "/api/letters", map[string]any{"letter": json.RawMessage(raw), "postage": map[string]any{"product_code": 1}})
-	if !hasTypst() {
-		return
-	}
-	if res.StatusCode != http.StatusConflict {
-		t.Fatalf("ohne Porto: %d", res.StatusCode)
+	if code := call(t, ts, "POST", "/api/postage/stamps", map[string]any{"product_code": 1}, nil); code != http.StatusConflict {
+		t.Fatalf("ohne Porto: %d", code)
 	}
 }
 

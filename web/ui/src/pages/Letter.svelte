@@ -1,57 +1,78 @@
 <script>
   import { onMount } from "svelte";
-  import { api, createLetter, createSeries, download, debounce } from "../lib/api.js";
+  import { api, createSeries, download, debounce, downloadVersion, confirmReprint } from "../lib/api.js";
   import { toast, toastError } from "../lib/toast.svelte.js";
   import {
-    DRAFT_KEY, freshDraft, migrateDraft, applyTemplate, buildLetter, missingFields, fieldLabel,
-    letterVars, expand, hasPlaceholder, seriesRecipients,
+    freshDraft, migrateDraft, applyTemplate, buildLetter, missingFields, fieldLabel,
+    letterVars, expand, hasPlaceholder, seriesRecipients, letterSummary, draftFromLetter, takeLegacyDraft,
   } from "../lib/letter.js";
   import SeriesPicker from "../components/SeriesPicker.svelte";
   import RecipientPicker from "../components/RecipientPicker.svelte";
   import Modal from "../components/Modal.svelte";
   import MarkdownEditor from "../components/MarkdownEditor.svelte";
   import PdfPreview from "../components/PdfPreview.svelte";
-  import { euro, limits, liabilityHint, addressLines } from "../lib/postage.js";
+  import BuyStamp from "../components/BuyStamp.svelte";
+  import { euro, validUntil, stampState, stampFree, addressLines, refundLabel } from "../lib/postage.js";
 
-  function loadDraft() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
-      if (saved) return migrateDraft(saved);
-    } catch {}
-    return null;
-  }
-
+  // #/brief/<id>: gespeicherter Brief; #/brief: neuer Brief (gespeichert ab der ersten Änderung)
+  let letterId = $state(Number(location.hash.match(/^#\/brief\/(\d+)/)?.[1]) || null);
+  let rec = $state(null); // Brief vom Server: Fassungen, Marke, Versand
   let senders = $state([]);
   let templates = $state([]);
   let specs = $state([]);
   let placeholderDocs = $state([]);
-  const restored = loadDraft();
-  let d = $state(restored ?? freshDraft());
+  let d = $state(freshDraft());
   let ready = $state(false);
-  let downloading = $state(false);
+  let notFound = $state(false);
+  let baseline = ""; // zuletzt gespeicherter Entwurf (JSON)
+  let saving = $state(false);
+  let saveError = $state("");
+  let busy = $state(false); // Erzeugen / Herunterladen läuft
   let offerSave = $state(null); // { contact, dups }
   let manualPreview = $state(null);
   let previewIdx = $state(0); // Serienbrief: Vorschau für diesen Empfänger
   let paperlessOn = $state(false); // Paperless-Anbindung eingeschaltet (BRIEFWERK_PAPERLESS)
   let postageOn = $state(false); // Porto per Internetmarke eingeschaltet (BRIEFWERK_PORTO)
-  let products = $state([]); // Briefprodukte von heute
-  let productsError = $state("");
-  let postageCheck = $state(null); // { receiver, problems }
-  let buy = $state(null); // Kaufbestätigung: { product, receiver, info, balance }
+  let buying = $state(false); // Kaufdialog offen
+  let attach = $state(null); // Auswahl einer freien Marke: { stamps }
 
   const tpl = $derived(templates.find((t) => t.id === d.templateId) ?? null);
   const sender = $derived(senders.find((s) => s.id === d.senderId));
   const spec = $derived(Object.fromEntries(specs.map((s) => [s.key, s])));
+  const stamp = $derived(rec?.stamp ?? null);
 
   onMount(async () => {
     api.get("version").then((v) => {
       paperlessOn = !!v.paperless;
       postageOn = !!v.postage;
     }).catch(() => {});
+    let fresh = true;
     try {
       [senders, templates, { fields: specs, placeholders: placeholderDocs }] = await Promise.all([
         api.get("senders"), api.get("templates"), api.get("templates/fields"),
       ]);
+      if (letterId) {
+        try {
+          rec = await api.get(`letters/${letterId}`);
+        } catch (e) {
+          notFound = true;
+          throw e;
+        }
+        if (rec.draft) {
+          d = migrateDraft(rec.draft);
+        } else if (rec.latest_archive_id) {
+          // ältere Briefe: nur die Briefdaten der Fassung
+          d = draftFromLetter((await api.get(`archive/${rec.latest_archive_id}`)).letter);
+        }
+        fresh = false;
+      } else {
+        const legacy = takeLegacyDraft();
+        if (legacy) {
+          d = legacy;
+          fresh = false;
+          baseline = "-"; // aus dem Browser übernommen: gleich speichern
+        }
+      }
       if (!templates.find((t) => t.id === d.templateId)) {
         // neuer Entwurf oder Vorlage gelöscht: Standardvorlage (die erste)
         applyTemplate(d, templates[0], null);
@@ -61,8 +82,8 @@
       }
       // Serienbrief: Kontakte neu laden (Änderungen im Adressbuch, gelöschte fallen weg)
       if (d.seriesContacts?.length) {
-        const fresh = await Promise.all(d.seriesContacts.map((c) => api.get(`contacts/${c.id}`).catch(() => null)));
-        d.seriesContacts = fresh.filter(Boolean);
+        const list = await Promise.all(d.seriesContacts.map((c) => api.get(`contacts/${c.id}`).catch(() => null)));
+        d.seriesContacts = list.filter(Boolean);
       }
       // Empfänger aus älteren Entwürfen: Platzhalterwerte nachladen
       const r = d.recipient;
@@ -72,12 +93,54 @@
     } catch (e) {
       toastError(e);
     }
+    if (baseline !== "-") baseline = fresh || letterId ? JSON.stringify($state.snapshot(d)) : "";
     ready = true;
   });
 
-  // Entwurf lokal sichern
+  // Speichern: laufend, kurz nach jeder Änderung; ein neuer Brief erst ab der ersten Änderung
+  let chain = Promise.resolve();
+  async function save(force = false) {
+    const json = JSON.stringify($state.snapshot(d));
+    if (!ready || notFound || (json === baseline && !(force && !letterId))) return;
+    saving = true;
+    try {
+      const body = letterSummary($state.snapshot(d), tpl, recipientView);
+      if (!letterId) {
+        rec = await api.post("letters", body);
+        letterId = rec.id;
+        history.replaceState(null, "", `#/brief/${rec.id}`);
+      } else {
+        const r = await api.put(`letters/${letterId}`, body);
+        if (rec) rec.updated_at = r.updated_at;
+      }
+      baseline = json;
+      saveError = "";
+    } catch (e) {
+      saveError = e.message;
+    } finally {
+      saving = false;
+    }
+  }
+  const queueSave = (force = false) => (chain = chain.then(() => save(force)));
+  const autosave = debounce(() => queueSave(), 700);
   $effect(() => {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify($state.snapshot(d)));
+    const json = JSON.stringify($state.snapshot(d));
+    if (ready && json !== baseline) autosave();
+  });
+  // vor Kauf, Erzeugen usw.: Stand sicher speichern
+  const flush = () => queueSave(true);
+  onMount(() => {
+    const leave = (e) => {
+      if (ready && JSON.stringify($state.snapshot(d)) !== baseline) {
+        queueSave();
+        e.preventDefault();
+      }
+    };
+    addEventListener("beforeunload", leave);
+    return () => {
+      removeEventListener("beforeunload", leave);
+      queueSave(); // beim Seitenwechsel innerhalb der App
+    };
   });
 
   // Anschrift/Anrede bei manuell eingegebenem Empfänger vom Server berechnen lassen
@@ -102,35 +165,13 @@
   // Für die Vorschau reichen Absender, Empfänger und Betreff
   const sheet = $derived(!!d.sheet && !d.series);
   const previewMissing = $derived(missing.filter((m) => ["Absender", "Empfänger", fieldLabel(tpl, spec.subject ?? { label: "Betreff" })].includes(m)));
-  const letter = $derived(ready && sender ? buildLetter($state.snapshot(d), tpl, sender, recipientView) : null);
+  const letter = $derived(ready && sender ? buildLetter($state.snapshot(d), tpl, sender, recipientView, !!stamp) : null);
 
-  // Internetmarke: Produkte laden, Empfänger/Absender in Post-Feldern prüfen
-  const postageActive = $derived(postageOn && !d.series && !!d.postage?.on);
-  $effect(() => {
-    if (!postageActive || products.length || productsError) return;
-    api.get("postage/products").then((r) => (products = r.products)).catch((e) => (productsError = e.message));
-  });
-  const checkPostage = debounce(async (contact, sender) => {
-    try {
-      postageCheck = await api.post("postage/check", { contact, sender });
-    } catch (e) {
-      postageCheck = { problems: [e.message] };
-    }
-  }, 300);
-  $effect(() => {
-    if (!postageActive) {
-      postageCheck = null;
-      return;
-    }
-    const c = recipientView ? $state.snapshot(recipientView) : null;
-    checkPostage(c, sender?.postage_address ?? {});
-  });
-  const international = $derived(!!postageCheck?.receiver && postageCheck.receiver.country !== "DEU");
-  const offered = $derived(products.filter((p) => p.transport === (international ? "international" : "national")).sort((a, b) => a.price_cents - b.price_cents));
-  const product = $derived(offered.find((p) => p.code === d.postage?.product) ?? null);
-  const postageProblems = $derived(
-    postageActive ? [...(postageCheck?.problems ?? []), ...(recipientView ? [] : ["Empfänger fehlt"]), ...(product || d.postage?.stampId ? [] : ["Porto-Produkt wählen"])] : [],
-  );
+  // Stand des Briefes
+  const when = (iso) => new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+  const day = (iso) => new Date(iso).toLocaleDateString("de-DE");
+  const changedSincePDF = $derived(!!rec?.last_pdf_at && new Date(rec.updated_at) - new Date(rec.last_pdf_at) > 3000);
+  const stampProblem = $derived(stamp?.refund_status ? `Die Marke ist ${refundLabel[stamp.refund_status]} – nicht mehr verwenden; Marke lösen.` : "");
 
   function chooseTemplate(t) {
     if (t.id === d.templateId) return;
@@ -154,59 +195,135 @@
 
   async function doSeries() {
     const n = d.seriesContacts.length;
-    if (!confirm(`Serienbrief an ${n} Empfänger erzeugen? Jeder Brief wird einzeln im Archiv abgelegt.`)) return;
-    downloading = true;
+    if (!confirm(`Serienbrief an ${n} Empfänger erzeugen? Jeder Empfänger bekommt einen eigenen Brief in der Briefliste; dieser Entwurf entfällt danach.`)) return;
+    busy = true;
     try {
+      await flush();
       const contacts = $state.snapshot(d.seriesContacts);
-      const { blob, filename, warnings, count, paperless } = await createSeries(letter, seriesRecipients(contacts), $state.snapshot(d), d.mode, d.seriesOutput, !!d.duplex, paperlessOn && !!d.paperless);
+      const { blob, filename, warnings, count, paperless, seriesId } = await createSeries(letter, seriesRecipients(contacts), $state.snapshot(d), d.mode, d.seriesOutput, !!d.duplex, paperlessOn && !!d.paperless, letterId);
       download(blob, filename);
-      toast(`Serienbrief mit ${count} Briefen erzeugt und im Archiv abgelegt` + (paperless ? `; ${paperless} gehen an Paperless` : "") + (warnings.length ? "\n" + warnings.slice(0, 5).join("\n") + (warnings.length > 5 ? `\n… und ${warnings.length - 5} weitere Hinweise` : "") : ""));
+      toast(`Serienbrief mit ${count} Briefen erzeugt` + (paperless ? `; ${paperless} gehen an Paperless` : "") + (warnings.length ? "\n" + warnings.slice(0, 5).join("\n") + (warnings.length > 5 ? `\n… und ${warnings.length - 5} weitere Hinweise` : "") : ""));
       Promise.all(contacts.map((c) => api.post(`contacts/${c.id}/used`))).catch(() => {});
+      baseline = JSON.stringify($state.snapshot(d)); // Entwurf ist gelöscht: nicht erneut speichern
+      notFound = true;
+      location.hash = `#/briefe/serie/${seriesId}`;
     } catch (e) {
       toastError(e);
     } finally {
-      downloading = false;
+      busy = false;
     }
   }
 
-  // Mit Internetmarke: erst Kauf bestätigen lassen (Preis, Anschrift, Tagesstand)
-  async function askBuy() {
-    if (postageProblems.length) return toastError(new Error(postageProblems.join("\n")));
-    buy = { product: d.postage.stampId ? null : product, receiver: postageCheck.receiver, info: null, balance: null, balanceError: "" };
-    api.get("postage").then((i) => buy && (buy.info = i)).catch(() => {});
-    api.get("postage/balance").then((b) => buy && (buy.balance = b.balance_cents)).catch((e) => buy && (buy.balanceError = e.message));
-  }
-
-  async function doDownload(confirmed = false) {
+  // PDF erzeugen: neue Fassung, unveränderlich gespeichert
+  async function generate() {
     if (d.series) return doSeries();
-    if (postageActive && !confirmed) return askBuy();
-    const order = postageActive ? {
-      product_code: product?.code ?? 0, price_cents: product?.price_cents ?? 0,
-      sender: $state.snapshot(sender.postage_address), receiver: $state.snapshot(postageCheck.receiver),
-      stamp_id: d.postage.stampId ?? null,
-    } : null;
-    buy = null;
-    downloading = true;
+    busy = true;
     try {
-      const r = d.recipient;
-      const contactId = r?.fromBook ? (r.contact.id ?? null) : null;
-      const { blob, filename, warnings, archiveId, paperless, stampId } = await createLetter(letter, $state.snapshot(d), d.mode, contactId, paperlessOn && !!d.paperless, order);
-      download(blob, filename);
-      if (stampId) d.postage.stampId = null;
-      const what = (sheet ? "Adressblatt: " : "") + { flat: "PDF (flach)", source: "PDF mit Quelldaten", both: "Beide PDFs (ZIP)" }[d.mode];
-      toast(`${what} ${stampId ? "mit Internetmarke " : ""}erzeugt und im Archiv abgelegt (Nr. ${archiveId})` + (paperless ? ", geht an Paperless" : "") + (warnings.length ? "\n" + warnings.join("\n") : ""));
-      if (r?.fromBook && r.contact.id) {
-        api.post(`contacts/${r.contact.id}/used`).catch(() => {});
-      } else if (r && manualPreview) {
-        const c = $state.snapshot(r.contact);
+      await flush();
+      if (!letterId) throw new Error(saveError || "Brief konnte nicht gespeichert werden");
+      const r = await api.post(`letters/${letterId}/pdf`, {
+        letter, draft: $state.snapshot(d), mode: d.mode, paperless: paperlessOn && !!d.paperless,
+      });
+      rec = r.letter;
+      baseline = JSON.stringify($state.snapshot(d));
+      toast(`${sheet ? "Adressblatt" : "PDF"} erzeugt (Fassung ${rec.versions})` + (r.paperless ? ", geht an Paperless" : "") + " – jetzt herunterladen." + (r.warnings.length ? "\n" + r.warnings.join("\n") : ""));
+      const rc = d.recipient;
+      if (rc?.fromBook && rc.contact.id) {
+        api.post(`contacts/${rc.contact.id}/used`).catch(() => {});
+      } else if (rc && manualPreview) {
+        const c = $state.snapshot(rc.contact);
         const dups = await api.post("contacts/duplicates", c);
         offerSave = { contact: { ...c, preferred_template_id: null }, dups };
       }
     } catch (e) {
-      if (e.stampId) d.postage.stampId = e.stampId;
       toastError(e);
     } finally {
-      downloading = false;
+      busy = false;
+    }
+  }
+
+  async function downloadLatest() {
+    busy = true;
+    try {
+      const r = await downloadVersion(rec.latest_archive_id, confirmReprint);
+      if (r) download(r.blob, r.filename);
+      rec = await api.get(`letters/${letterId}`);
+    } catch (e) {
+      toastError(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function setSent(sent) {
+    try {
+      const r = await api.post(`letters/${letterId}/sent`, { sent });
+      rec.sent_at = r.sent_at;
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  // Marke: kaufen, freie zuordnen, lösen. Der Server setzt dabei den Empfänger.
+  async function reload() {
+    rec = await api.get(`letters/${letterId}`);
+    if (rec.draft) {
+      d = migrateDraft(rec.draft);
+      baseline = JSON.stringify($state.snapshot(d));
+    }
+  }
+
+  async function openBuy() {
+    await flush();
+    if (!letterId) return toastError(new Error(saveError || "Brief konnte nicht gespeichert werden"));
+    buying = true;
+  }
+
+  async function bought(st) {
+    buying = false;
+    toast(`Marke gekauft: ${st.product_name} für ${euro(st.price_cents)}`);
+    try {
+      await reload();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function openAttach() {
+    try {
+      const all = (await api.get("postage/stamps")).stamps;
+      attach = { stamps: all.filter(stampFree) };
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function attachStamp(st) {
+    const now = (recipientView?.address_lines ?? []).join("\n");
+    const next = addressLines(st.receiver).join("\n");
+    if (d.recipient && !confirm(`Der Empfänger des Briefes wird durch den der Marke ersetzt:\n\n${next}\n\nBisher:\n${now || "(keiner)"}`)) return;
+    try {
+      await flush();
+      if (!letterId) throw new Error(saveError || "Brief konnte nicht gespeichert werden");
+      await api.put(`letters/${letterId}/stamp`, { stamp_id: st.id });
+      attach = null;
+      await reload();
+      toast("Marke zugeordnet");
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function detachStamp() {
+    const printed = stamp.prints?.length;
+    if (!confirm(printed
+      ? "Marke vom Brief lösen? Sie wurde schon ausgegeben und kann keinem anderen Brief mehr zugeordnet werden – nur noch erstattet."
+      : "Marke vom Brief lösen? Sie bleibt gekauft und kann unter „Marken“ einem anderen Brief zugeordnet oder erstattet werden. Danach lässt sich der Empfänger wieder ändern.")) return;
+    try {
+      await api.del(`letters/${letterId}/stamp`);
+      await reload();
+    } catch (e) {
+      toastError(e);
     }
   }
 
@@ -214,7 +331,7 @@
     try {
       const saved = await api.post("contacts", offerSave.contact);
       await api.post(`contacts/${saved.id}/used`);
-      d.recipient = { contact: saved, fromBook: true };
+      if (!stamp) d.recipient = { contact: saved, fromBook: true };
       toast("Empfänger ins Adressbuch übernommen");
     } catch (e) {
       toastError(e);
@@ -223,18 +340,15 @@
   }
 
   function useExisting(c) {
-    d.recipient = { contact: c, fromBook: true };
+    if (!stamp) d.recipient = { contact: c, fromBook: true };
     api.post(`contacts/${c.id}/used`).catch(() => {});
     offerSave = null;
   }
 
-  function newLetter() {
-    if (!confirm("Aktuellen Entwurf verwerfen und neuen Brief beginnen?")) return;
-    const keep = tpl;
-    const senderId = d.senderId;
-    d = freshDraft();
-    applyTemplate(d, keep ?? templates[0], null);
-    if (!keep?.sender_id) d.senderId = senderId;
+  async function newLetter() {
+    await flush();
+    if (location.hash === "#/brief" || location.hash === "#/brief/") location.reload();
+    else location.hash = "#/brief";
   }
 </script>
 
@@ -260,10 +374,33 @@
 <div class="letter">
   <section class="form">
     <div class="toolbar">
-      <h1 style="margin:0">Brief</h1>
+      <h1 style="margin:0">{letterId ? `Brief Nr. ${letterId}` : "Neuer Brief"}</h1>
+      <span class="small muted">{saving ? "speichert …" : saveError ? "" : letterId ? "gespeichert" : ""}</span>
       <span style="flex:1"></span>
+      <a class="button" href="#/briefe">Briefliste</a>
       <button onclick={newLetter}>Neuer Brief</button>
     </div>
+    {#if notFound}
+      <p class="err">Diesen Brief gibt es nicht (mehr). <a href="#/briefe">Zur Briefliste</a></p>
+    {/if}
+    {#if saveError}<p class="err small">Nicht gespeichert: {saveError}</p>{/if}
+    {#if rec && !d.series}
+      <div class="status card small">
+        {#if rec.versions}
+          <span>PDF: {rec.versions === 1 ? "1 Fassung" : `${rec.versions} Fassungen`}, zuletzt {when(rec.last_pdf_at)}</span>
+          <span>· {rec.downloads ? `${rec.downloads}× heruntergeladen, zuletzt ${when(rec.last_download_at)}` : "noch nicht heruntergeladen"}</span>
+          {#if changedSincePDF}<span class="warn">· seit dem letzten PDF geändert</span>{/if}
+          <span style="flex:1"></span>
+          {#if rec.sent_at}
+            <span class="tag ok">verschickt {day(rec.sent_at)}</span><button class="link" onclick={() => setSent(false)}>zurücknehmen</button>
+          {:else}
+            <button onclick={() => setSent(true)}>Als verschickt markieren</button>
+          {/if}
+        {:else}
+          <span class="muted">Entwurf – noch kein PDF erzeugt.</span>
+        {/if}
+      </div>
+    {/if}
 
     {#if templates.length > 1}
       <div class="tiles" role="radiogroup" aria-label="Vorlage">
@@ -291,7 +428,7 @@
       <h3>Empfänger</h3>
       <div class="seg" role="radiogroup" aria-label="Art des Briefes">
         <button role="radio" aria-checked={!d.series && !d.sheet} class:on={!d.series && !d.sheet} onclick={() => { d.series = false; d.sheet = false; }}>Einzelbrief</button>
-        <button role="radio" aria-checked={d.series} class:on={d.series} onclick={() => { d.series = true; d.sheet = false; }}>Serienbrief</button>
+        <button role="radio" aria-checked={d.series} class:on={d.series} disabled={!!stamp} title={stamp ? "Ein Brief mit Internetmarke kann kein Serienbrief sein" : ""} onclick={() => { d.series = true; d.sheet = false; }}>Serienbrief</button>
         <button role="radio" aria-checked={sheet} class:on={sheet} onclick={() => { d.sheet = true; d.series = false; }}>Adressblatt</button>
       </div>
     </div>
@@ -307,6 +444,9 @@
           <button class="link" aria-label="Nächster Empfänger" disabled={previewIdx >= d.seriesContacts.length - 1} onclick={() => previewIdx++}>›</button>
         </div>
       {/if}
+    {:else if stamp}
+      <div class="chosen card"><div class="address">{(recipientView?.address_lines ?? []).join("\n")}</div></div>
+      <p class="muted small">Der Empfänger kommt von der Internetmarke. Zum Ändern erst die Marke lösen (unten unter Porto).</p>
     {:else}
       <RecipientPicker bind:recipient={d.recipient} onchange={onRecipientChange} />
     {/if}
@@ -365,35 +505,25 @@
       <label class="check"><input type="radio" bind:group={d.form} value="A" /> Form A</label>
       <label class="check"><input type="checkbox" bind:checked={d.marks} /> Falz- und Lochmarken</label>
     </div>
-    {#if postageOn && !d.series}
+    {#if (postageOn || stamp) && !d.series}
       <h3>Porto</h3>
-      <label class="check"><input type="checkbox" bind:checked={d.postage.on} /> Mit Internetmarke frankieren</label>
-      {#if d.postage.on}
-        <p class="muted small">Die Post druckt Rücksendeangabe, Marke und Anschrift gemeinsam; Briefwerk setzt den Block unverändert ins Anschriftfeld (Fensterumschlag). Gekauft wird erst beim Erzeugen, nach einer Bestätigung.</p>
-        {#if d.postage.stampId}
-          <p class="warn small">Eine schon gekaufte Marke wartet auf diesen Brief (der letzte Versuch schlug nach dem Kauf fehl). Sie wird beim nächsten Erzeugen verwendet – nicht erneut gekauft.
-            <button class="link" onclick={() => (d.postage.stampId = null)}>Nicht verwenden</button></p>
-        {:else}
-          {#if productsError}
-            <p class="err small">Produkte der Post nicht abrufbar: {productsError}</p>
-          {/if}
-          <select bind:value={d.postage.product} aria-label="Porto-Produkt">
-            <option value={null}>– Produkt wählen ({international ? "Ausland" : "Inland"}) –</option>
-            {#each offered as p (p.code)}
-              <option value={p.code}>{p.name} – {euro(p.price_cents)}</option>
-            {/each}
-          </select>
-          {#if product}
-            <p class="muted small">{limits(product) ? "Bis " + limits(product) + ". " : ""}{liabilityHint(product)}</p>
-          {/if}
-        {/if}
-        {#if postageCheck?.receiver}
-          <div class="small muted">An die Post geht: <span class="plain">{addressLines(postageCheck.receiver).join(" · ")}</span></div>
-        {/if}
-        {#each postageCheck?.warnings ?? [] as w}<p class="warn small">{w}</p>{/each}
-        {#each postageCheck?.problems ?? [] as p}
-          <p class="err small">{p}{#if p.startsWith("Absender")} – <a href="#/absender">Absender bearbeiten</a>{/if}</p>
-        {/each}
+      {#if stamp}
+        <div class="card stamp">
+          <div><strong>{stamp.product_name}</strong> · {euro(stamp.price_cents)} <span class="tag">{stampState(stamp)}</span></div>
+          <div class="small">Gekauft {when(stamp.created_at)} · gültig bis {validUntil(stamp.created_at)} · Sendungsnummer <code>{stamp.voucher_id}</code></div>
+          {#if stampProblem}<p class="err small">{stampProblem}</p>{/if}
+          <div class="row mt">
+            <button onclick={detachStamp}>Marke lösen</button>
+            <a class="small" href="#/marken">Alle Marken</a>
+          </div>
+        </div>
+        <p class="muted small">Die Marke steht in der Vorschau als Platzhalter; im erzeugten PDF sitzt sie in Originalgröße im Anschriftfeld.</p>
+      {:else if postageOn}
+        <p class="muted small">Die Post druckt Rücksendeangabe, Marke und Anschrift als einen Block; er ersetzt das Anschriftfeld (Fensterumschlag).</p>
+        <div class="row">
+          <button disabled={!d.recipient || !sender} title={!d.recipient ? "Erst den Empfänger wählen" : ""} onclick={openBuy}>Marke kaufen …</button>
+          <button onclick={openAttach}>Gekaufte Marke zuordnen …</button>
+        </div>
       {/if}
     {/if}
 
@@ -420,31 +550,31 @@
       {#if paperlessOn}
         <label class="check small duplex" title="Den Brief nach dem Erzeugen an Paperless übergeben (Status im Archiv)"><input type="checkbox" bind:checked={d.paperless} /> an Paperless</label>
       {/if}
-      <button class="primary" disabled={missing.length > 0 || postageProblems.length > 0 || downloading} title={[...missing, ...postageProblems].length ? "Es fehlt: " + [...missing, ...postageProblems].join(", ") : ""} onclick={() => doDownload()}>{d.series ? `Serienbrief erzeugen (${d.seriesContacts.length})` : postageActive ? "Frankieren und herunterladen" : d.mode === "both" ? "ZIP herunterladen" : sheet ? "Adressblatt herunterladen" : "PDF herunterladen"}</button>
+      {#if d.series}
+        <button class="primary" disabled={missing.length > 0 || busy} title={missing.length ? "Es fehlt: " + missing.join(", ") : ""} onclick={doSeries}>Serienbrief erzeugen ({d.seriesContacts.length})</button>
+      {:else}
+        <button class:primary={!rec?.versions || changedSincePDF} disabled={missing.length > 0 || busy || !!stampProblem || notFound} title={missing.length ? "Es fehlt: " + missing.join(", ") : "Neue Fassung erzeugen und speichern"} onclick={generate}>PDF erzeugen</button>
+        <button class:primary={!!rec?.versions && !changedSincePDF} disabled={!rec?.latest_archive_id || busy} title={rec?.latest_archive_id ? "Neueste Fassung herunterladen" : "Erst ein PDF erzeugen"} onclick={downloadLatest}>Herunterladen</button>
+      {/if}
     {/snippet}
   </PdfPreview>
 </div>
 
-{#if buy}
-  <Modal title="Internetmarke kaufen?" onclose={() => (buy = null)}>
-    {#if buy.product}
-      <p><strong>{buy.product.name}</strong> für <strong>{euro(buy.product.price_cents)}</strong></p>
+{#if buying}
+  <BuyStamp contact={$state.snapshot(d.recipient?.fromBook ? d.recipient.contact : (manualPreview ?? d.recipient?.contact))} senderId={d.senderId} {letterId} onclose={() => (buying = false)} onbought={bought} />
+{/if}
+
+{#if attach}
+  <Modal title="Gekaufte Marke zuordnen" onclose={() => (attach = null)}>
+    {#each attach.stamps as st (st.id)}
+      <div class="dup">
+        <span><strong>{st.product_name}</strong> · {euro(st.price_cents)} · gekauft {day(st.created_at)}<br /><span class="small">{addressLines(st.receiver).join(", ")}</span></span>
+        <button onclick={() => attachStamp(st)}>Zuordnen</button>
+      </div>
     {:else}
-      <p>Schon gekaufte Marke verwenden – es wird nichts neu gekauft.</p>
-    {/if}
-    <div class="address card">{addressLines(buy.receiver).join("\n")}</div>
-    <p class="small muted">
-      {#if buy.balance !== null}Guthaben der Portokasse: {euro(buy.balance)}.{:else if buy.balanceError}Guthaben nicht abrufbar: {buy.balanceError}.{:else}Guthaben wird abgefragt …{/if}
-      {#if buy.info}Heute gekauft: {euro(buy.info.spent_today_cents)} von {euro(buy.info.daily_limit_cents)} Tageslimit.{/if}
-    </p>
-    <p class="small">Jede Marke darf nur einmal verwendet werden. Ein Nachdruck aus dem Archiv ist nur nach Rückfrage möglich. Erstatten lässt sich die Marke innerhalb von 14 Tagen im Archiv; ob erstattet wird, entscheidet die Post.</p>
-    {#if buy.product && buy.balance !== null && buy.balance < buy.product.price_cents}
-      <p class="err small">Das Guthaben reicht nicht – bitte die Portokasse aufladen.</p>
-    {/if}
-    {#snippet footer()}
-      <button onclick={() => (buy = null)}>Abbrechen</button>
-      <button class="primary" onclick={() => doDownload(true)}>{buy.product ? `Für ${euro(buy.product.price_cents)} kaufen und erzeugen` : "Brief erzeugen"}</button>
-    {/snippet}
+      <p class="muted">Keine freie Marke vorhanden. Marken kaufen Sie hier im Brief oder unter <a href="#/marken">Marken</a>.</p>
+    {/each}
+    <p class="muted small">Der Brief übernimmt den Empfänger der Marke.</p>
   </Modal>
 {/if}
 
@@ -492,7 +622,13 @@
   .resolved { color: var(--muted); margin-top: .15rem; white-space: pre-line; overflow: hidden; text-overflow: ellipsis; }
   textarea[readonly], input[readonly] { background: var(--soft); color: var(--muted); }
   .plain { color: var(--fg); }
-  .dup { display: flex; justify-content: space-between; gap: 1rem; font-size: .9rem; padding: .3rem 0; }
+  .dup { display: flex; justify-content: space-between; align-items: center; gap: 1rem; font-size: .9rem; padding: .4rem 0; border-bottom: 1px solid var(--line); }
+  .status { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; padding: .5rem .75rem; margin-bottom: .5rem; }
+  .stamp { padding: .6rem .8rem; }
+  .tag.ok { color: var(--ok, #1a7f37); }
+  .err { color: var(--err); }
+  .chosen { padding: .6rem .8rem; }
+  .seg button:disabled { opacity: .45; }
   @media (max-width: 900px) {
     .letter { grid-template-columns: 1fr; height: auto; }
     .letter :global(.preview) { height: 80vh; }

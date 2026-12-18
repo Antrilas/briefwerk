@@ -60,7 +60,7 @@
     dups = [];
     archived = null;
     if (c?.id) {
-      api.get(`archive?limit=1&contact=${c.id}`).then((r) => (archived = r.total)).catch(() => {});
+      api.get(`letters?limit=1&contact=${c.id}`).then((r) => (archived = r.total)).catch(() => {});
     }
   }
 
@@ -173,7 +173,7 @@
     {#if editing.id && archived !== null}
       <p class="small archived">
         {#if archived}
-          <a href="#/archiv/kontakt/{editing.id}" onclick={() => (editing = null)}>{archived === 1 ? "1 Brief" : `${archived} Briefe`} an diesen Kontakt im Archiv anzeigen</a>
+          <a href="#/briefe/kontakt/{editing.id}" onclick={() => (editing = null)}>{archived === 1 ? "1 Brief" : `${archived} Briefe`} an diesen Kontakt anzeigen</a>
         {:else}
           <span class="muted">Noch keine Briefe an diesen Kontakt im Archiv.</span>
         {/if}
@@ -199,7 +199,7 @@
     {/if}
     {#snippet footer()}
       {#if editing.id}<button class="danger" onclick={remove}>Löschen</button>{/if}
-      {#if editing.id}<a class="button" href="#/archiv/kontakt/{editing.id}" onclick={() => (editing = null)}>Briefe im Archiv{archived ? ` (${archived})` : ""}</a>{/if}
+      {#if editing.id}<a class="button" href="#/briefe/kontakt/{editing.id}" onclick={() => (editing = null)}>Briefe{archived ? ` (${archived})` : ""}</a>{/if}
       <span style="flex:1"></span>
       <button onclick={() => (editing = null)}>Abbrechen</button>
       {#if dups.length}

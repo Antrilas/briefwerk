@@ -6,28 +6,37 @@
   import Contacts from "./pages/Contacts.svelte";
   import Senders from "./pages/Senders.svelte";
   import Templates from "./pages/Templates.svelte";
-  import Archive from "./pages/Archive.svelte";
+  import Letters from "./pages/Letters.svelte";
+  import Stamps from "./pages/Stamps.svelte";
   import System from "./pages/System.svelte";
 
   const pages = [
-    { path: "brief", label: "Brief", component: Letter },
+    { path: "briefe", label: "Briefe", component: Letters },
+    { path: "brief", label: "Schreiben", component: Letter },
+    { path: "marken", label: "Marken", component: Stamps },
     { path: "adressbuch", label: "Adressbuch", component: Contacts },
     { path: "absender", label: "Absender", component: Senders },
     { path: "vorlagen", label: "Vorlagen", component: Templates },
-    { path: "archiv", label: "Archiv", component: Archive },
     { path: "system", label: "System", component: System },
   ];
 
+  // alte Adressen (vor der Briefliste)
+  if (/^#\/?archiv/.test(location.hash)) location.replace(location.hash.replace(/^#\/?archiv/, "#/briefe"));
+
   let route = $state(currentRoute());
+  let visit = $state(0); // Brief-Editor bei jedem Aufruf neu aufbauen (#/brief, #/brief/<id>)
   let version = $state("");
   const page = $derived(pages.find((p) => p.path === route) ?? pages[0]);
 
   function currentRoute() {
-    return location.hash.replace(/^#\/?/, "").split("/")[0] || "brief";
+    return location.hash.replace(/^#\/?/, "").split("/")[0] || "briefe";
   }
 
   onMount(() => {
-    const onHash = () => (route = currentRoute());
+    const onHash = () => {
+      route = currentRoute();
+      if (route === "brief") visit++;
+    };
     addEventListener("hashchange", onHash);
     api.get("version").then((v) => (version = v.briefwerk)).catch(() => {});
     return () => removeEventListener("hashchange", onHash);
@@ -35,7 +44,7 @@
 </script>
 
 <header class="topbar">
-  <a class="brand" href="#/brief">Briefwerk</a>
+  <a class="brand" href="#/briefe">Briefwerk</a>
   <nav>
     {#each pages as p}
       <a href="#/{p.path}" class:active={p === page}>{p.label}</a>
@@ -45,7 +54,7 @@
 </header>
 
 <main>
-  {#key page.path}
+  {#key page.path === "brief" ? `brief-${visit}` : page.path}
     <page.component />
   {/key}
 </main>

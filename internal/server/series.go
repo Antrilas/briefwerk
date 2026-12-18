@@ -37,6 +37,30 @@ type seriesRequest struct {
 	Duplex     bool              `json:"duplex"` // Druck-PDF: jeder Brief beginnt auf einem neuen Blatt
 	Recipients []seriesRecipient `json:"recipients"`
 	Paperless  bool              `json:"paperless"` // jeden Brief an Paperless senden
+	// LetterID: Entwurf des Serienbriefs; wird nach dem Erzeugen entfernt,
+	// denn jeder Empfänger bekommt einen eigenen Brief.
+	LetterID *int64 `json:"letter_id"`
+}
+
+// recipientDraft: Entwurf für den Brief eines Empfängers (Einzelbrief).
+func (s *Server) recipientDraft(r *http.Request, draft json.RawMessage, contactID *int64) json.RawMessage {
+	m := map[string]any{}
+	if len(draft) == 0 || json.Unmarshal(draft, &m) != nil {
+		return nil
+	}
+	m["series"] = false
+	m["seriesContacts"] = []any{}
+	delete(m, "recipient")
+	if contactID != nil {
+		if c, err := s.Store.Contact(r.Context(), *contactID); err == nil {
+			m["recipient"] = map[string]any{"contact": view(c), "fromBook": true}
+		}
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	return raw
 }
 
 // seriesLetter baut den Brief für einen Empfänger: gemeinsamer Brief,
@@ -150,9 +174,25 @@ func (s *Server) createSeries(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		printPDFs = append(printPDFs, files[0].Data)
-		e := s.archiveEntry(r, l, files, req.Recipients[i].ContactID, typst, templateName)
-		e.SeriesID = &seriesID
+		rc := req.Recipients[i]
+		rec := store.Letter{Kind: l.Kind, SeriesID: &seriesID, Subject: l.Subject,
+			Recipient: strings.Join(l.Recipient.Lines, "\n"), ContactID: rc.ContactID,
+			Draft: s.recipientDraft(r, req.Draft, rc.ContactID)}
+		if err := s.Store.AddLetter(r.Context(), &rec); err != nil {
+			s.fail(w, err)
+			return
+		}
+		e := s.archiveEntry(r, l, files, rc.ContactID, typst, templateName)
+		e.SeriesID, e.LetterID = &seriesID, &rec.ID
+		if rec.Draft != nil {
+			e.Draft = rec.Draft
+		}
 		if err := s.Store.AddArchive(r.Context(), &e); err != nil {
+			s.fail(w, err)
+			return
+		}
+		// heruntergeladen wird gleich (Druck-PDF bzw. ZIP)
+		if err := s.Store.AddDownload(r.Context(), e.ID, false); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -160,6 +200,13 @@ func (s *Server) createSeries(w http.ResponseWriter, r *http.Request) {
 		archived = append(archived, e.ID)
 	}
 	s.Log.Info("Serienbrief archiviert", "serie", seriesID, "briefe", len(letters))
+	if req.LetterID != nil {
+		if d, err := s.Store.Letter(r.Context(), *req.LetterID); err == nil && d.Kind == "series" && d.Versions == 0 {
+			if err := s.Store.DeleteLetter(r.Context(), d.ID); err != nil {
+				s.Log.Warn("Serienbrief-Entwurf löschen", "brief", d.ID, "err", err)
+			}
+		}
+	}
 
 	h := w.Header()
 	if req.Paperless {

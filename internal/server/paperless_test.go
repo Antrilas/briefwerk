@@ -92,17 +92,17 @@ func TestPaperless(t *testing.T) {
 	raw, _ := json.Marshal(l)
 
 	// ohne Häkchen: keine Übergabe
-	res := post(t, ts, "/api/letters", map[string]any{"letter": json.RawMessage(raw), "mode": "flat"})
-	idNo := res.Header.Get("X-Briefwerk-Archive-Id")
-	if res.StatusCode != 200 || res.Header.Get("X-Briefwerk-Paperless") != "" {
-		t.Fatalf("ohne: %d", res.StatusCode)
+	m := makeLetter(t, ts, map[string]any{"letter": json.RawMessage(raw), "mode": "flat"})
+	idNo := m.ArchiveID
+	if m.Code != 201 || m.Paperless {
+		t.Fatalf("ohne: %d", m.Code)
 	}
 
 	// mit Häkchen, Modus "beide": die Fassung mit Quelldaten wird übergeben
-	res = post(t, ts, "/api/letters", map[string]any{"letter": json.RawMessage(raw), "mode": "both", "paperless": true})
-	id := res.Header.Get("X-Briefwerk-Archive-Id")
-	if res.StatusCode != 200 || res.Header.Get("X-Briefwerk-Paperless") != "1" {
-		t.Fatalf("mit: %d %q", res.StatusCode, res.Header.Get("X-Briefwerk-Paperless"))
+	m = makeLetter(t, ts, map[string]any{"letter": json.RawMessage(raw), "mode": "both", "paperless": true})
+	id := m.ArchiveID
+	if m.Code != 201 || !m.Paperless {
+		t.Fatalf("mit: %d %v", m.Code, m.Paperless)
 	}
 	up := waitPaperless(t, ts, id)
 	if up.Status != "ok" || up.TaskID != "task-1" {
@@ -155,7 +155,7 @@ func TestPaperlessOff(t *testing.T) {
 	ts := newTestServer(t)
 	l := letter.Sample()
 	raw, _ := json.Marshal(l)
-	if code := call(t, ts, "POST", "/api/letters", map[string]any{"letter": json.RawMessage(raw), "paperless": true}, nil); code != http.StatusConflict {
+	if code := makeLetter(t, ts, map[string]any{"letter": json.RawMessage(raw), "paperless": true}).Code; code != http.StatusConflict {
 		t.Fatalf("Brief: %d", code)
 	}
 	if code := call(t, ts, "POST", "/api/series", map[string]any{"letter": json.RawMessage(raw), "paperless": true}, nil); code != http.StatusConflict {

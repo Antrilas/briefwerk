@@ -15,6 +15,8 @@ import (
 // ArchiveEntry ist ein erzeugter Brief. Einträge werden nie geändert.
 type ArchiveEntry struct {
 	ID               int64            `json:"id"`
+	LetterID         *int64           `json:"letter_id"`
+	StampID          *int64           `json:"stamp_id"` // im PDF gedruckte Marke
 	CreatedAt        string           `json:"created_at"`
 	SeriesID         *string          `json:"series_id"`
 	Kind             string           `json:"kind"` // "" = Brief, "sheet" = Adressblatt
@@ -33,7 +35,8 @@ type ArchiveEntry struct {
 	Letter           json.RawMessage  `json:"letter,omitempty"` // nur in der Einzelansicht
 	Draft            json.RawMessage  `json:"draft,omitempty"`
 	Paperless        *PaperlessUpload `json:"paperless,omitempty"` // letzte Übergabe
-	Stamps           []Stamp          `json:"stamps,omitempty"`    // gedruckte Internetmarken
+	Stamps           []Stamp          `json:"stamps,omitempty"`    // gedruckte Internetmarke
+	Downloads        []Download       `json:"downloads"`
 }
 
 // ArchiveFile ist ein PDF eines Archiveintrags (flach und/oder mit Quelldaten).
@@ -72,11 +75,11 @@ func (s *Store) AddArchive(ctx context.Context, e *ArchiveEntry) error {
 		return err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, `INSERT INTO archive (series_id, kind, letter_date, subject, recipient,
+	err = tx.QueryRowContext(ctx, `INSERT INTO archive (letter_id, stamp_id, series_id, kind, letter_date, subject, recipient,
 		contact_id, template_id, template_name, sender_name, letter_json, draft_json, logo_image_id,
 		signature_image_id, typst_version, app_version, search)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id, created_at`,
-		e.SeriesID, e.Kind, e.LetterDate, e.Subject, e.Recipient, e.ContactID, e.TemplateID, e.TemplateName,
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id, created_at`,
+		e.LetterID, e.StampID, e.SeriesID, e.Kind, e.LetterDate, e.Subject, e.Recipient, e.ContactID, e.TemplateID, e.TemplateName,
 		e.SenderName, string(e.Letter), draft, e.LogoImageID, e.SignatureImageID, e.TypstVersion,
 		e.AppVersion, search).Scan(&e.ID, &e.CreatedAt)
 	if err != nil {
@@ -99,16 +102,17 @@ type ArchiveQuery struct {
 	Search    string
 	ContactID int64
 	SeriesID  string
+	LetterID  int64
 	Limit     int
 	Offset    int
 }
 
-const archiveCols = `id, created_at, series_id, kind, letter_date, subject, recipient, contact_id, template_id,
+const archiveCols = `id, letter_id, stamp_id, created_at, series_id, kind, letter_date, subject, recipient, contact_id, template_id,
 	template_name, sender_name, typst_version, app_version`
 
 func scanArchive(row interface{ Scan(...any) error }, extra ...any) (ArchiveEntry, error) {
 	var e ArchiveEntry
-	err := row.Scan(append([]any{&e.ID, &e.CreatedAt, &e.SeriesID, &e.Kind, &e.LetterDate, &e.Subject, &e.Recipient,
+	err := row.Scan(append([]any{&e.ID, &e.LetterID, &e.StampID, &e.CreatedAt, &e.SeriesID, &e.Kind, &e.LetterDate, &e.Subject, &e.Recipient,
 		&e.ContactID, &e.TemplateID, &e.TemplateName, &e.SenderName, &e.TypstVersion, &e.AppVersion}, extra...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, ErrNotFound
@@ -131,6 +135,10 @@ func (s *Store) Archive(ctx context.Context, q ArchiveQuery) ([]ArchiveEntry, in
 	if q.SeriesID != "" {
 		where = append(where, "series_id = ?")
 		args = append(args, q.SeriesID)
+	}
+	if q.LetterID > 0 {
+		where = append(where, "letter_id = ?")
+		args = append(args, q.LetterID)
 	}
 	cond := strings.Join(where, " AND ")
 	var total int
@@ -201,11 +209,24 @@ func (s *Store) Archive(ctx context.Context, q ArchiveQuery) ([]ArchiveEntry, in
 	}
 	for i := range out {
 		out[i].Paperless = pl[out[i].ID]
-		if out[i].Stamps, err = s.Stamps(ctx, &out[i].ID, 0); err != nil {
+		if err := s.archiveExtras(ctx, &out[i]); err != nil {
 			return nil, 0, err
 		}
 	}
 	return out, total, nil
+}
+
+// archiveExtras: gedruckte Marke und Downloads einer Fassung.
+func (s *Store) archiveExtras(ctx context.Context, e *ArchiveEntry) error {
+	var err error
+	e.Stamps = nil
+	if e.StampID != nil {
+		if e.Stamps, err = s.stampsWhere(ctx, "id = ?", *e.StampID); err != nil {
+			return err
+		}
+	}
+	e.Downloads, err = s.downloads(ctx, e.ID)
+	return err
 }
 
 // ArchiveEntry liefert einen Eintrag mit Briefdaten und Entwurf.
@@ -243,8 +264,7 @@ func (s *Store) ArchiveEntry(ctx context.Context, id int64) (ArchiveEntry, error
 		return e, err
 	}
 	e.Paperless = pl[id]
-	e.Stamps, err = s.Stamps(ctx, &id, 0)
-	return e, err
+	return e, s.archiveExtras(ctx, &e)
 }
 
 // ArchiveFileData liefert eine Datei samt Inhalt.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -38,18 +39,100 @@ func (s *Server) routesPostage(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/postage/country", s.postageCountry)
 	mux.HandleFunc("POST /api/postage/check", s.postageCheck)
 	mux.HandleFunc("GET /api/postage/stamps", s.listStamps)
+	mux.HandleFunc("POST /api/postage/stamps", s.buyStamp)
 	mux.HandleFunc("POST /api/postage/stamps/{id}/refund", s.refundStamp)
 }
 
-// postageOrder: Teil von POST /api/letters, wenn frankiert werden soll.
+// postageOrder: eine Marke kaufen.
 type postageOrder struct {
-	ProductCode int                 `json:"product_code"`
-	PriceCents  int                 `json:"price_cents"` // in der Oberfläche bestätigter Preis
-	Sender      store.PostalAddress `json:"sender"`
-	Receiver    store.PostalAddress `json:"receiver"`
-	// StampID: eine schon gekaufte, noch keinem Brief zugeordnete Marke
-	// verwenden (z. B. nachdem das Erzeugen des Briefs fehlschlug).
-	StampID *int64 `json:"stamp_id"`
+	ProductCode int
+	PriceCents  int // in der Oberfläche bestätigter Preis
+	Sender      store.PostalAddress
+	Receiver    store.PostalAddress
+	Contact     json.RawMessage // Empfänger als Kontakt (zum Übernehmen in einen Brief)
+	LetterID    *int64          // gleich diesem Brief zuordnen
+}
+
+// buyRequest: POST /api/postage/stamps
+type buyRequest struct {
+	ProductCode int              `json:"product_code"`
+	PriceCents  int              `json:"price_cents"`
+	SenderID    int64            `json:"sender_id"`
+	Contact     *contact.Contact `json:"contact"`
+	LetterID    *int64           `json:"letter_id"`
+}
+
+// buyStamp kauft eine Marke für einen Empfänger (Kontakt aus dem Adressbuch
+// oder eingegebene Anschrift), auf Wunsch gleich für einen Brief.
+func (s *Server) buyStamp(w http.ResponseWriter, r *http.Request) {
+	if s.Postage == nil {
+		writeError(w, http.StatusConflict, errPostageOff)
+		return
+	}
+	var req buyRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Contact == nil {
+		writeError(w, http.StatusUnprocessableEntity, errors.New("Empfänger fehlt"))
+		return
+	}
+	sender, err := s.Store.Sender(r.Context(), req.SenderID)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, errors.New("Absender nicht gefunden"))
+		return
+	}
+	var rec *store.Letter
+	if req.LetterID != nil {
+		l, err := s.Store.Letter(r.Context(), *req.LetterID)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		switch {
+		case l.Kind == "series":
+			writeError(w, http.StatusUnprocessableEntity, errors.New("Serienbriefe können keine Internetmarke bekommen"))
+			return
+		case l.Stamp != nil:
+			writeError(w, http.StatusConflict, errors.New("dieser Brief hat schon eine Marke"))
+			return
+		}
+		rec = &l
+	}
+	c := *req.Contact
+	c.Normalize()
+	receiver, problems := receiverFromContact(c)
+	if len(problems) > 0 {
+		writeError(w, http.StatusUnprocessableEntity, errors.New(strings.Join(problems, "\n")))
+		return
+	}
+	if sender.PostageAddress.Empty() {
+		writeError(w, http.StatusUnprocessableEntity, errors.New("Absender: im Absenderprofil fehlt die Anschrift für die Internetmarke"))
+		return
+	}
+	cj, _ := json.Marshal(c)
+	st, err := s.obtainStamp(r.Context(), &postageOrder{
+		ProductCode: req.ProductCode, PriceCents: req.PriceCents, Sender: sender.PostageAddress, Receiver: receiver,
+		Contact: cj, LetterID: req.LetterID,
+	})
+	if err != nil {
+		var pe *postageError
+		if errors.As(err, &pe) {
+			writeError(w, pe.status, pe.err)
+		} else {
+			s.Log.Error("Porto", "err", err)
+			writeError(w, http.StatusInternalServerError, err)
+		}
+		return
+	}
+	if rec != nil {
+		if err := s.recipientFromStamp(r, rec, *st); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	st.PNG = nil
+	writeJSON(w, http.StatusCreated, st)
 }
 
 func (s *Server) postageInfo(w http.ResponseWriter, r *http.Request) {
@@ -143,7 +226,7 @@ func (s *Server) postageCountry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listStamps(w http.ResponseWriter, r *http.Request) {
-	list, err := s.Store.Stamps(r.Context(), nil, 100)
+	list, err := s.Store.Stamps(r.Context(), 200)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -243,25 +326,10 @@ type postageError struct {
 
 func (e *postageError) Error() string { return e.err.Error() }
 
-// obtainStamp kauft eine Marke (oder lädt eine schon gekaufte, freie Marke).
+// obtainStamp kauft eine Marke und speichert sie.
 func (s *Server) obtainStamp(ctx context.Context, o *postageOrder) (*store.Stamp, error) {
 	if s.Postage == nil {
 		return nil, &postageError{http.StatusConflict, errPostageOff}
-	}
-	if o.StampID != nil {
-		st, err := s.Store.Stamp(ctx, *o.StampID)
-		if err != nil {
-			return nil, &postageError{http.StatusNotFound, errors.New("Marke nicht gefunden")}
-		}
-		switch {
-		case st.ArchiveID != nil || len(st.Prints) > 0:
-			return nil, &postageError{http.StatusConflict, errors.New("diese Marke wurde schon auf einem Brief ausgegeben")}
-		case st.RefundStatus != "":
-			return nil, &postageError{http.StatusConflict, errors.New("für diese Marke wurde eine Erstattung beantragt")}
-		case len(st.PNG) == 0:
-			return nil, &postageError{http.StatusConflict, errors.New("von dieser Marke fehlt das Bild; bitte erstatten lassen")}
-		}
-		return &st, nil
 	}
 
 	o.Sender.Normalize()
@@ -318,7 +386,7 @@ func (s *Server) obtainStamp(ctx context.Context, o *postageOrder) (*store.Stamp
 	st := &store.Stamp{
 		ShopOrderID: bought.ShopOrderID, VoucherID: bought.VoucherID, TrackID: bought.TrackID,
 		ProductCode: prod.Code, ProductName: prod.Name, PriceCents: prod.PriceCents,
-		Receiver: o.Receiver, PNG: bought.PNG,
+		Receiver: o.Receiver, Contact: o.Contact, LetterID: o.LetterID, PNG: bought.PNG,
 	}
 	// Gekauft ist gekauft: immer speichern, auch wenn der Download fehlschlug.
 	if serr := s.Store.AddStamp(ctx, st); serr != nil {
@@ -439,17 +507,14 @@ func (s *Server) refundStamp(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"refund_status": st.RefundStatus, "refund_id": st.RefundID})
 }
 
-// stampPrintCheck: vor der Ausgabe eines archivierten PDFs mit Marke. Wurde
-// schon gedruckt, ist ein Nachdruck nur mit ?reprint=1 möglich (weiche
-// Sperre: ein Blatt kann kaputtgegangen sein). Jede Ausgabe wird vermerkt.
-func (s *Server) stampPrintCheck(w http.ResponseWriter, r *http.Request, archiveID int64) (ok, stamped bool) {
-	stamps, err := s.Store.Stamps(r.Context(), &archiveID, 0)
-	if err != nil {
-		s.fail(w, err)
-		return false, false
-	}
-	for _, st := range stamps {
-		reprint := len(st.Prints) > 0
+// stampPrintCheck: vor der Ausgabe einer Fassung mit Marke. Wurde die Marke
+// schon ausgegeben (auch in einer anderen Fassung), ist ein Nachdruck nur mit
+// ?reprint=1 möglich (weiche Sperre: ein Blatt kann kaputtgegangen sein).
+// Jede Ausgabe wird vermerkt.
+func (s *Server) stampPrintCheck(w http.ResponseWriter, r *http.Request, e store.ArchiveEntry) (ok, stamped, reprint bool) {
+	archiveID := e.ID
+	for _, st := range e.Stamps {
+		reprint = len(st.Prints) > 0
 		if reprint && r.URL.Query().Get("reprint") != "1" {
 			last := st.Prints[len(st.Prints)-1].PrintedAt
 			if t, err := time.Parse("2006-01-02T15:04:05Z", last); err == nil {
@@ -460,15 +525,15 @@ func (s *Server) stampPrintCheck(w http.ResponseWriter, r *http.Request, archive
 					" ausgegeben. Jede Marke darf nur einmal verwendet werden.",
 				"reprint_required": true,
 			})
-			return false, true
+			return false, true, true
 		}
 		if err := s.Store.AddStampPrint(r.Context(), st.ID, reprint); err != nil {
 			s.fail(w, err)
-			return false, true
+			return false, true, reprint
 		}
 		if reprint {
 			s.Log.Info("Nachdruck einer Internetmarke", "marke", st.ID, "archiv", archiveID)
 		}
 	}
-	return true, len(stamps) > 0
+	return true, len(e.Stamps) > 0, reprint
 }

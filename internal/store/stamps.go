@@ -34,21 +34,23 @@ func (a PostalAddress) Empty() bool { return a == PostalAddress{} }
 
 // Stamp ist eine gekaufte Marke.
 type Stamp struct {
-	ID           int64         `json:"id"`
-	CreatedAt    string        `json:"created_at"`
-	ArchiveID    *int64        `json:"archive_id"`
-	ShopOrderID  string        `json:"shop_order_id"`
-	VoucherID    string        `json:"voucher_id"`
-	TrackID      string        `json:"track_id,omitempty"`
-	ProductCode  int           `json:"product_code"`
-	ProductName  string        `json:"product_name"`
-	PriceCents   int           `json:"price_cents"`
-	Receiver     PostalAddress `json:"receiver"`
-	RefundID     string        `json:"refund_id,omitempty"`
-	RefundStatus string        `json:"refund_status"`
-	RefundAt     *string       `json:"refund_at"`
-	Prints       []StampPrint  `json:"prints"`
-	PNG          []byte        `json:"-"`
+	ID           int64           `json:"id"`
+	CreatedAt    string          `json:"created_at"`
+	ArchiveID    *int64          `json:"archive_id"` // zuletzt damit erzeugte Fassung
+	LetterID     *int64          `json:"letter_id"`  // zugeordneter Brief
+	Contact      json.RawMessage `json:"contact"`    // Empfänger als Kontakt (null bei alten Marken)
+	ShopOrderID  string          `json:"shop_order_id"`
+	VoucherID    string          `json:"voucher_id"`
+	TrackID      string          `json:"track_id,omitempty"`
+	ProductCode  int             `json:"product_code"`
+	ProductName  string          `json:"product_name"`
+	PriceCents   int             `json:"price_cents"`
+	Receiver     PostalAddress   `json:"receiver"`
+	RefundID     string          `json:"refund_id,omitempty"`
+	RefundStatus string          `json:"refund_status"`
+	RefundAt     *string         `json:"refund_at"`
+	Prints       []StampPrint    `json:"prints"`
+	PNG          []byte          `json:"-"`
 }
 
 // StampPrint ist eine Ausgabe eines PDFs mit der Marke.
@@ -64,24 +66,32 @@ func (s *Store) AddStamp(ctx context.Context, st *Stamp) error {
 	}
 	st.Receiver.Normalize()
 	rcv, _ := json.Marshal(st.Receiver)
+	if len(st.Contact) == 0 {
+		st.Contact = json.RawMessage("null")
+	}
 	return s.DB.QueryRowContext(ctx, `INSERT INTO stamps (shop_order_id, voucher_id, track_id, product_code,
-		product_name, price_cents, receiver, png) VALUES (?,?,?,?,?,?,?,?) RETURNING id, created_at`,
-		st.ShopOrderID, st.VoucherID, st.TrackID, st.ProductCode, st.ProductName, st.PriceCents, string(rcv), st.PNG).
+		product_name, price_cents, receiver, contact, letter_id, png) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id, created_at`,
+		st.ShopOrderID, st.VoucherID, st.TrackID, st.ProductCode, st.ProductName, st.PriceCents, string(rcv),
+		string(st.Contact), st.LetterID, st.PNG).
 		Scan(&st.ID, &st.CreatedAt)
 }
 
-const stampCols = `id, created_at, archive_id, shop_order_id, voucher_id, track_id, product_code,
+const stampCols = `id, created_at, archive_id, letter_id, contact, shop_order_id, voucher_id, track_id, product_code,
 	product_name, price_cents, receiver, refund_id, refund_status, refund_at`
 
 func scanStamp(row interface{ Scan(...any) error }, extra ...any) (Stamp, error) {
 	var st Stamp
-	var rcv string
-	err := row.Scan(append([]any{&st.ID, &st.CreatedAt, &st.ArchiveID, &st.ShopOrderID, &st.VoucherID, &st.TrackID,
+	var rcv, cont string
+	err := row.Scan(append([]any{&st.ID, &st.CreatedAt, &st.ArchiveID, &st.LetterID, &cont, &st.ShopOrderID, &st.VoucherID, &st.TrackID,
 		&st.ProductCode, &st.ProductName, &st.PriceCents, &rcv, &st.RefundID, &st.RefundStatus, &st.RefundAt}, extra...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, ErrNotFound
 	}
 	json.Unmarshal([]byte(rcv), &st.Receiver)
+	st.Contact = json.RawMessage(cont)
+	if cont == "" {
+		st.Contact = json.RawMessage("null")
+	}
 	st.Prints = []StampPrint{}
 	return st, err
 }
@@ -97,14 +107,14 @@ func (s *Store) Stamp(ctx context.Context, id int64) (Stamp, error) {
 	return st, s.addPrints(ctx, []*Stamp{&st})
 }
 
-// Stamps liefert Marken ohne Bild: alle (archiveID nil, nur die letzten
-// limit), oder die eines Archiveintrags.
-func (s *Store) Stamps(ctx context.Context, archiveID *int64, limit int) ([]Stamp, error) {
-	q, args := `SELECT `+stampCols+` FROM stamps ORDER BY id DESC LIMIT ?`, []any{limit}
-	if archiveID != nil {
-		q, args = `SELECT `+stampCols+` FROM stamps WHERE archive_id = ? ORDER BY id`, []any{*archiveID}
-	}
-	rows, err := s.DB.QueryContext(ctx, q, args...)
+// Stamps liefert die letzten limit Marken ohne Bild, neueste zuerst.
+func (s *Store) Stamps(ctx context.Context, limit int) ([]Stamp, error) {
+	return s.stampsWhere(ctx, `1=1 ORDER BY id DESC LIMIT ?`, limit)
+}
+
+// stampsWhere: Marken ohne Bild nach einer Bedingung.
+func (s *Store) stampsWhere(ctx context.Context, cond string, args ...any) ([]Stamp, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+stampCols+` FROM stamps WHERE `+cond, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +162,12 @@ func (s *Store) addPrints(ctx context.Context, sts []*Stamp) error {
 // LinkStamp ordnet eine Marke dem Archiveintrag zu, auf dem sie gedruckt ist.
 func (s *Store) LinkStamp(ctx context.Context, stampID, archiveID int64) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE stamps SET archive_id = ? WHERE id = ?`, archiveID, stampID)
+	return err
+}
+
+// AttachStamp ordnet eine Marke einem Brief zu (nil: Zuordnung lösen).
+func (s *Store) AttachStamp(ctx context.Context, stampID int64, letterID *int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE stamps SET letter_id = ? WHERE id = ?`, letterID, stampID)
 	return err
 }
 

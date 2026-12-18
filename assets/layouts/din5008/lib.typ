@@ -114,8 +114,8 @@
         inset: 3mm,
         align(center + horizon, text(size: 9pt, fill: luma(110))[
           *Internetmarke mit Anschrift*\
-          wird beim Erstellen gekauft und hier\
-          in Originalgröße eingesetzt
+          steht im erzeugten PDF hier\
+          in Originalgröße
         ]),
       )
     }

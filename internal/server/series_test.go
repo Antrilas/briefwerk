@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -34,7 +35,8 @@ func TestSeries(t *testing.T) {
 	}
 
 	// Ausgabe "both": ZIP mit Druck-PDF und einem PDF je Empfänger
-	res := post(t, ts, "/api/series", map[string]any{"letter": json.RawMessage(raw), "mode": "flat", "output": "both", "recipients": recipients})
+	res := post(t, ts, "/api/series", map[string]any{"letter": json.RawMessage(raw), "mode": "flat", "output": "both", "recipients": recipients,
+		"draft": json.RawMessage(`{"series":true,"seriesContacts":[{"id":7}],"fields":{"subject":"S"}}`)})
 	body, _ := io.ReadAll(res.Body)
 	if res.StatusCode != 200 || res.Header.Get("X-Briefwerk-Count") != "2" {
 		t.Fatalf("Serie: %d %s", res.StatusCode, body[:min(len(body), 300)])
@@ -78,11 +80,32 @@ func TestSeries(t *testing.T) {
 	if len(list.Entries) != 2 {
 		t.Fatalf("Filter Serie: %d", len(list.Entries))
 	}
+	// je Empfänger ein eigener Brief mit einer Fassung, schon heruntergeladen
+	var letters struct{ Letters []store.Letter }
+	call(t, ts, "GET", "/api/letters?series="+*anna.SeriesID, nil, &letters)
+	if len(letters.Letters) != 2 {
+		t.Fatalf("Briefe der Serie: %+v", letters.Letters)
+	}
+	for _, l := range letters.Letters {
+		if l.Versions != 1 || l.Downloads != 1 || l.Kind != "" || l.Subject == "" {
+			t.Fatalf("Brief der Serie: %+v", l)
+		}
+	}
+	var one1 store.Letter
+	call(t, ts, "GET", "/api/letters/"+itoa(letters.Letters[0].ID), nil, &one1)
+	if !bytes.Contains(one1.Draft, []byte(`"series":false`)) {
+		t.Fatalf("Entwurf des Empfängers: %s", one1.Draft)
+	}
 
-	// nur Druck-PDF
-	res = post(t, ts, "/api/series", map[string]any{"letter": json.RawMessage(raw), "recipients": recipients})
+	// nur Druck-PDF; der Entwurf des Serienbriefs fällt danach weg
+	sd := newDraft(t, ts, map[string]any{"kind": "series", "draft": json.RawMessage(`{"series":true,"fields":{}}`)})
+	res = post(t, ts, "/api/series", map[string]any{"letter": json.RawMessage(raw), "recipients": recipients, "letter_id": sd.ID,
+		"draft": json.RawMessage(`{"series":true,"fields":{}}`)})
 	if res.Header.Get("Content-Type") != "application/pdf" {
 		t.Fatalf("print: %d %s", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	if code := call(t, ts, "GET", "/api/letters/"+itoa(sd.ID), nil, nil); code != http.StatusNotFound {
+		t.Fatalf("Serienbrief-Entwurf noch da: %d", code)
 	}
 
 	// Fehler bei einem Empfänger: nichts wird archiviert
