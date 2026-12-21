@@ -1,10 +1,6 @@
 package contact
 
-import (
-	"strings"
-
-	"briefwerk/internal/placeholder"
-)
+import "briefwerk/internal/placeholder"
 
 // Placeholders liefert die Werte für {{empfaenger.…}}. Eigene Felder
 // erscheinen unter ihrem vereinheitlichten Namen, z. B. {{empfaenger.kundennummer}}.
@@ -15,7 +11,7 @@ func (c *Contact) Placeholders() map[string]string {
 			m[k] = v
 		}
 	}
-	name := strings.Join(nonEmpty(c.Title, c.FirstName, c.LastName), " ")
+	name := c.DisplayNameNoCompany()
 	if name == "" {
 		name = c.Company
 	}

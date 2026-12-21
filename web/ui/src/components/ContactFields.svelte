@@ -49,6 +49,8 @@
         <option value="">–</option>
         <option value="frau">Frau</option>
         <option value="herr">Herr</option>
+        <option value="familie">Familie</option>
+        <option value="paar">Herr und Frau</option>
         <option value="divers">divers / neutral</option>
       </select>
     </div>
@@ -58,7 +60,7 @@
     </div>
     <div>
       <label for="cf-first">Vorname</label>
-      <input id="cf-first" bind:value={contact.first_name} />
+      <input id="cf-first" bind:value={contact.first_name} placeholder={contact.salutation === "familie" || contact.salutation === "paar" ? "meist leer" : ""} />
     </div>
     <div>
       <label for="cf-last">Nachname</label>

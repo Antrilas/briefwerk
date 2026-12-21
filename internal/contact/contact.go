@@ -10,10 +10,12 @@ import (
 
 // Anrede-Arten.
 const (
-	Frau   = "frau"
-	Herr   = "herr"
-	Divers = "divers"
-	None   = "" // keine Person (z. B. nur Firma) oder unbekannt
+	Frau    = "frau"
+	Herr    = "herr"
+	Divers  = "divers"
+	Familie = "familie" // Familie Müller
+	Paar    = "paar"    // Herr und Frau Müller
+	None    = ""        // keine Person (z. B. nur Firma) oder unbekannt
 )
 
 type Contact struct {
@@ -57,6 +59,10 @@ func (c *Contact) Normalize() {
 		c.Salutation = Herr
 	case "d", "x", "o", "divers":
 		c.Salutation = Divers
+	case "familie", "fam", "fam.":
+		c.Salutation = Familie
+	case "paar", "herr und frau", "herrn und frau", "frau und herr", "herr & frau", "ehepaar", "eheleute":
+		c.Salutation = Paar
 	default:
 		c.Salutation = None
 	}
@@ -112,6 +118,8 @@ func (c *Contact) PersonLine() string {
 		parts = append(parts, "Frau")
 	case Herr:
 		parts = append(parts, "Herr")
+	case Familie, Paar:
+		parts = append(parts, salutationLabel(c.Salutation))
 	}
 	return strings.Join(append(parts, nonEmpty(c.Title, c.FirstName, c.LastName)...), " ")
 }
@@ -134,6 +142,10 @@ func (c *Contact) LetterSalutation() string {
 		return "Sehr geehrte Frau " + name + ","
 	case c.Salutation == Herr && c.LastName != "":
 		return "Sehr geehrter Herr " + name + ","
+	case c.Salutation == Familie && c.LastName != "":
+		return "Sehr geehrte Familie " + name + ","
+	case c.Salutation == Paar && c.LastName != "":
+		return "Sehr geehrter Herr " + name + ", sehr geehrte Frau " + name + ","
 	case c.LastName != "" && c.Salutation == Divers:
 		return "Guten Tag " + strings.Join(nonEmpty(c.FirstName, c.LastName), " ") + ","
 	}
@@ -142,7 +154,7 @@ func (c *Contact) LetterSalutation() string {
 
 // DisplayName für Listen und Suchtreffer.
 func (c *Contact) DisplayName() string {
-	person := strings.Join(nonEmpty(c.Title, c.FirstName, c.LastName), " ")
+	person := c.DisplayNameNoCompany()
 	switch {
 	case person != "" && c.Company != "":
 		return person + " (" + c.Company + ")"
@@ -157,6 +169,9 @@ func (c *Contact) SearchText() string {
 	parts := nonEmpty(c.Title, c.FirstName, c.LastName, c.Company, c.Department, c.Street,
 		c.Postcode, c.City, c.Country, c.Email, c.Phone)
 	parts = append(parts, c.Tags...)
+	if c.Salutation == Familie || c.Salutation == Paar {
+		parts = append(parts, salutationLabel(c.Salutation))
+	}
 	for k, v := range c.Fields {
 		parts = append(parts, k, v)
 	}

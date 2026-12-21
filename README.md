@@ -34,6 +34,7 @@ Ergebnis ist ein archivtaugliches **PDF/A**.
 - **Adressbuch**
   - Anschrift und Anrede werden nach DIN 5008 gebildet („Frau Dr. Anna Beispiel“,
     „Sehr geehrte Frau Dr. Beispiel,“, Auslandsanschrift mit Land in Großbuchstaben)
+  - auch für mehrere Personen: „Familie Beispiel“ oder „Herr und Frau Beispiel“
   - Suche tolerant gegenüber Umlauten (ü/ue), sortiert nach Häufigkeit der Verwendung
   - Hinweis bei ungewöhnlichen Postleitzahlen (Deutschland 5 Ziffern, Polen `00-950`,
     mit Umwandlung von `00950`); er warnt nur und sperrt nichts

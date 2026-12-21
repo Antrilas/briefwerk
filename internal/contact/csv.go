@@ -165,6 +165,10 @@ func salutationLabel(s string) string {
 		return "Herr"
 	case Divers:
 		return "divers"
+	case Familie:
+		return "Familie"
+	case Paar:
+		return "Herr und Frau"
 	}
 	return ""
 }

@@ -62,8 +62,11 @@ func WriteVCards(w io.Writer, contacts []Contact) error {
 	return bw.Flush()
 }
 
-// DisplayNameNoCompany: Titel, Vor- und Nachname.
+// DisplayNameNoCompany: Titel, Vor- und Nachname; bei Familie und Paar mit Anrede.
 func (c *Contact) DisplayNameNoCompany() string {
+	if c.Salutation == Familie || c.Salutation == Paar {
+		return c.PersonLine()
+	}
 	return strings.Join(nonEmpty(c.Title, c.FirstName, c.LastName), " ")
 }
 
