@@ -102,14 +102,19 @@ type APIError struct {
 	Status int
 	Title  string
 	Detail string
+
+	// keyOnly: Anfrage nur mit dem API Key (Products API), ohne Portokasse.
+	keyOnly bool
 }
 
 func (e *APIError) Error() string {
 	msg := "Deutsche Post antwortet mit HTTP " + strconv.Itoa(e.Status)
-	switch e.Status {
-	case http.StatusUnauthorized:
-		msg += " (Anmeldung abgelehnt: Zugangsdaten prüfen und die App „Briefwerk“ in der Portokasse unter „Meine Daten → Geschäftsanwendungen“ freigeben)"
-	case http.StatusTooManyRequests:
+	switch {
+	case e.Status == http.StatusUnauthorized && e.keyOnly:
+		msg += " (API Key abgelehnt: den API Key der App „Briefwerk“ aus dem DHL Developer Portal prüfen; die Portokasse ist hier nicht beteiligt)"
+	case e.Status == http.StatusUnauthorized:
+		msg += " (Anmeldung abgelehnt: API Key, API Secret und Portokasse-Zugang prüfen und die App „Briefwerk“ in der Portokasse unter „Meine Daten → Geschäftsanwendungen“ freigeben)"
+	case e.Status == http.StatusTooManyRequests:
 		msg += " (zu viele Anfragen, bitte später erneut versuchen)"
 	}
 	if e.Title != "" {
@@ -523,7 +528,12 @@ func (c *Client) Products(ctx context.Context, date string) ([]Product, error) {
 		return nil, err
 	}
 	if st != http.StatusOK {
-		return nil, apiError(st, body)
+		err := apiError(st, body)
+		var ae *APIError
+		if errors.As(err, &ae) {
+			ae.keyOnly = true
+		}
+		return nil, err
 	}
 	var r struct {
 		List []struct {
