@@ -3,6 +3,7 @@
   import { api } from "../lib/api.js";
   import { toast, toastError } from "../lib/toast.svelte.js";
   import { euro } from "../lib/postage.js";
+  import Modal from "../components/Modal.svelte";
 
   let info = $state(null);
   let busy = $state(false);
@@ -34,6 +35,57 @@
       const { name } = await api.post("backups");
       toast(`Backup ${name} angelegt`);
       await load();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  let restore = $state(null); // geprüftes Backup: { name, label, stats, current, stamps_lost }
+  let fileInput;
+
+  async function askRestore(b) {
+    busy = true;
+    try {
+      restore = { ...(await api.get(`backups/${b.name}/check`)), label: b.name };
+    } catch (e) {
+      toastError(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function upload(e) {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    busy = true;
+    try {
+      const res = await fetch("api/backups/upload", { method: "PUT", headers: { "Content-Type": "application/vnd.sqlite3" }, body: file });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || (res.status === 413 ? "Die Datei ist dem Reverse Proxy zu groß (Upload-Grenze dort erhöhen)." : res.statusText));
+      restore = { ...data, label: file.name };
+    } catch (err) {
+      toastError(err);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function closeRestore() {
+    if (restore?.name === "upload" && !busy) api.del("backups/upload").catch(() => {});
+    restore = null;
+  }
+
+  async function doRestore() {
+    busy = true;
+    try {
+      const { saved } = await api.post(`backups/${restore.name}/restore`, {});
+      restore = null;
+      balance = null;
+      await load();
+      toast(`Wiederhergestellt. Der vorherige Stand liegt als ${saved} in der Liste.`);
     } catch (e) {
       toastError(e);
     } finally {
@@ -115,6 +167,8 @@
       <div class="toolbar">
         <h3 style="margin:0">Backups</h3>
         <span style="flex:1"></span>
+        <input type="file" accept=".db" hidden bind:this={fileInput} onchange={upload} />
+        <button disabled={busy} onclick={() => fileInput.click()}>Backup hochladen …</button>
         <button class="primary" disabled={busy} onclick={backupNow}>Backup jetzt anlegen</button>
       </div>
       <p class="muted small">
@@ -124,7 +178,7 @@
         {:else}
           Automatische Backups sind abgeschaltet (<code>BRIEFWERK_BACKUP_KEEP=0</code>).
         {/if}
-        Ein Backup enthält alles: Adressbuch, Absender mit Logos, Vorlagen und das Archiv mit allen PDFs.
+        Ein Backup enthält alles: Adressbuch, Absender mit Logos, Vorlagen, Marken und Briefe mit allen PDFs.
         Die Backups liegen im Datenordner unter <code>backups/</code> – kopiere sie zusätzlich auf einen
         anderen Rechner oder lade sie hier herunter.
       </p>
@@ -137,7 +191,7 @@
                 <td><code>{b.name}</code></td>
                 <td>{when(b.created)}</td>
                 <td>{size(b.size)}</td>
-                <td style="text-align:right"><a class="button" href="api/backups/{b.name}" download={b.name}>Herunterladen</a></td>
+                <td><div class="actions"><button disabled={busy} onclick={() => askRestore(b)}>Wiederherstellen …</button><a class="button" href="api/backups/{b.name}" download={b.name}>Herunterladen</a></div></td>
               </tr>
             {/each}
           </tbody>
@@ -146,30 +200,48 @@
         <p class="muted">Noch kein Backup vorhanden.</p>
       {/if}
 
-      <details class="mt">
-        <summary>Backup wiederherstellen</summary>
-        <p class="small">
-          Wiederherstellen geht bewusst nur bei gestopptem Briefwerk. Die bisherige Datenbank bleibt als
-          <code>briefwerk.db.vor-wiederherstellung-…</code> erhalten.
-        </p>
-<pre class="small">docker compose stop briefwerk
-docker compose run --rm briefwerk restore {info.backups[0]?.name ?? "briefwerk-JJJJ-MM-TT_hhmmss.db"}
-docker compose start briefwerk</pre>
-        <p class="small muted">
-          Ein heruntergeladenes Backup legst du vorher in den Ordner <code>data/backups/</code>.
-        </p>
-      </details>
+      <p class="muted small mt">
+        Wiederherstellen ersetzt alle Daten durch den Stand des Backups; der jetzige Stand wird vorher als Backup gesichert.
+        Zum Umzug auf einen anderen Server dort „Backup hochladen …“ verwenden.
+      </p>
     </section>
   {:else}
     <p class="muted">Lade …</p>
   {/if}
 </div>
 
+{#if restore}
+  <Modal title="Backup wiederherstellen?" onclose={closeRestore}>
+    <p><code>{restore.label}</code></p>
+    <table class="kv">
+      <thead><tr><th></th><th>jetzt</th><th>im Backup</th></tr></thead>
+      <tbody>
+        <tr><td>Kontakte</td><td>{restore.current.contacts}</td><td>{restore.stats.contacts}</td></tr>
+        <tr><td>Absender</td><td>{restore.current.senders}</td><td>{restore.stats.senders}</td></tr>
+        <tr><td>Vorlagen</td><td>{restore.current.templates}</td><td>{restore.stats.templates}</td></tr>
+        <tr><td>Erzeugte PDF-Fassungen</td><td>{restore.current.letters}</td><td>{restore.stats.letters}</td></tr>
+      </tbody>
+    </table>
+    {#if restore.stamps_lost}
+      <p class="warn"><strong>{restore.stamps_lost === 1 ? "1 gekaufte Marke fehlt" : `${restore.stamps_lost} gekaufte Marken fehlen`} im Backup</strong> und {restore.stamps_lost === 1 ? "verschwindet" : "verschwinden"} aus Briefwerk. Das Geld bekommen Sie dadurch nicht zurück.</p>
+    {/if}
+    <p class="small">Alle Daten werden durch das Backup ersetzt. Der jetzige Stand wird vorher automatisch gesichert und steht danach in der Liste. Andere offene Briefwerk-Fenster bitte vorher schließen.</p>
+    {#snippet footer()}
+      <button disabled={busy} onclick={closeRestore}>Abbrechen</button>
+      <button class="primary" disabled={busy} onclick={doRestore}>{busy ? "Stelle wieder her …" : "Jetzt wiederherstellen"}</button>
+    {/snippet}
+  </Modal>
+{/if}
+
 <style>
   .mt { margin-top: 1rem; }
+  .actions { display: flex; gap: .4rem; justify-content: flex-end; flex-wrap: wrap; }
+  .warn { color: var(--warn); }
   .kv { width: 100%; border-collapse: collapse; }
   .kv td { padding: .3rem 0; border-bottom: 1px solid var(--line); }
   .kv td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .kv th { text-align: right; font-weight: 600; font-size: .85rem; }
+  .kv td:nth-child(2) { text-align: right; }
   .kv tr:last-child td { border-bottom: 0; }
   pre { background: var(--soft); padding: .6rem .8rem; border-radius: 6px; overflow: auto; }
   summary { cursor: pointer; font-weight: 600; }

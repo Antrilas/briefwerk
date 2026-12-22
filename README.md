@@ -147,8 +147,14 @@ Backup von außen, z. B. per Cron, auch bei laufendem Briefwerk:
 docker exec briefwerk /app/briefwerk backup
 ```
 
-**Wiederherstellen** geht nur bei gestopptem Briefwerk (eine Sperre im
-Datenordner verhindert es sonst). Die bisherige Datenbank bleibt als
+**Wiederherstellen** geht auf der Seite **System**, ohne Neustart: ein Backup aus
+der Liste wählen oder mit „Backup hochladen …“ eine Datei vom eigenen Rechner
+nehmen (auch für den Umzug auf einen anderen Server). Briefwerk prüft die Datei,
+zeigt, was sich ändert, und sichert den jetzigen Stand vorher als Backup. Begrenzt
+der Reverse Proxy die Upload-Größe (nginx: `client_max_body_size`), dort erhöhen.
+
+Startet Briefwerk nicht mehr, geht es auch von der Kommandozeile, dann nur bei
+gestopptem Briefwerk (eine Sperre im Datenordner verhindert es sonst). Die bisherige Datenbank bleibt als
 `briefwerk.db.vor-wiederherstellung-…` erhalten:
 
 ```sh

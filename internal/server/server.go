@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"briefwerk/internal/letter"
@@ -39,6 +40,8 @@ type Server struct {
 	pq        chan paperlessJob
 	// Postage: Porto per INTERNETMARKE; nil = ausgeschaltet
 	Postage *Postage
+	// restoreMu: nur ein Hochladen oder Wiederherstellen gleichzeitig
+	restoreMu sync.Mutex
 }
 
 func (s *Server) Handler() http.Handler {
@@ -54,6 +57,7 @@ func (s *Server) Handler() http.Handler {
 	s.routesArchive(mux)
 	s.routesLetters(mux)
 	s.routesSystem(mux)
+	s.routesRestore(mux)
 	s.routesPaperless(mux)
 	s.routesPostage(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
